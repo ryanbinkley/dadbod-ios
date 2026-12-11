@@ -1,0 +1,22 @@
+# DadBod's server. Deployed by .github/workflows/server.yml; see docs/SETUP.md.
+name = "dadbod"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+# Served at https://dadbod.<your workers.dev subdomain>.workers.dev
+workers_dev = true
+send_metrics = false
+
+[vars]
+# Sign in with Apple tokens are only accepted for these bundle IDs (Config/DadBod.xcconfig).
+APPLE_BUNDLE_IDS = "Com.ryanbinkley.dadbod"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dadbod"
+# Filled in by the deploy workflow, which creates the database the first time.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true

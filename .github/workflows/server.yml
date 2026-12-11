@@ -1,0 +1,104 @@
+name: Server
+
+# Tests server/ on every push. On main (or when run by hand: Actions > Server > Run workflow) it also
+# puts the server online on Cloudflare: creates the D1 database the first time, applies new
+# migrations, deploys the Worker and gives it the Claude API key. See docs/SETUP.md.
+on:
+  push:
+    paths: [server/**, .github/workflows/server.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the secrets are there
+        id: check
+        run: |
+          missing=""
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::Not deploying yet. Missing secrets:$missing (see docs/SETUP.md)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 22
+
+      - name: Install
+        if: steps.check.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Find or create the database
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "dadbod") | .uuid' | head -1)
+          if [ -z "$id" ]; then
+            npx wrangler d1 create dadbod
+            id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "dadbod") | .uuid' | head -1)
+          fi
+          [ -n "$id" ] || { echo "::error::Couldn't find or create the D1 database. The API token needs D1 Edit (docs/SETUP.md)."; exit 1; }
+          sed -i "s/^database_id = .*/database_id = \"$id\"/" wrangler.toml
+
+      - name: Apply database changes
+        if: steps.check.outputs.ready == 'true'
+        run: npx wrangler d1 migrations apply dadbod --remote
+
+      - name: Deploy
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          npx wrangler deploy 2>&1 | tee deploy.log
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          [ -n "$url" ] && echo "::notice::DadBod's server is at $url (put the host in Config/DadBod.xcconfig as DADBOD_SERVER_HOST)"
+
+      - name: Give it the Claude API key
+        if: steps.check.outputs.ready == 'true' && env.ANTHROPIC_API_KEY != ''
+        run: printf '%s' "$ANTHROPIC_API_KEY" | npx wrangler secret put ANTHROPIC_API_KEY
+
+      - name: Check it answers
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          sleep 5
+          curl -fsS "$url/"

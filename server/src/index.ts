@@ -1,0 +1,560 @@
+// DadBod's server: a Cloudflare Worker in front of a D1 database.
+// The iPhone app talks JSON to these routes; every route but sign-in needs a Bearer token.
+
+import { authenticate, inviteCode, issueToken, sha256, verifyAppleToken } from "./auth";
+import type { Env } from "./env";
+import { type Exercise, interpret } from "./interpret";
+import { dailyPoints, type SetRow, shiftDate, summarize } from "./strength";
+import { KINDS, type Kind, normalize, titleCase } from "./text";
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+
+const now = () => new Date().toISOString();
+const newId = () => crypto.randomUUID();
+const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function body<T>(req: Request): Promise<T> {
+  try { return (await req.json()) as T; } catch { throw new HttpError(400, "Expected JSON"); }
+}
+
+function str(v: unknown, field: string, max = 200): string {
+  if (typeof v !== "string" || !v.trim()) throw new HttpError(400, `${field} is required`);
+  return v.trim().slice(0, max);
+}
+
+function num(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n < 100_000 ? n : null;
+}
+
+// ---------- people and who can see whom ----------
+
+interface Person { id: string; name: string }
+
+async function clientsOf(env: Env, me: string): Promise<Person[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT u.id, u.name FROM coaching c JOIN users u ON u.id = c.client_id WHERE c.trainer_id = ? ORDER BY u.name",
+  ).bind(me).all<Person>();
+  return results;
+}
+
+async function trainersOf(env: Env, me: string): Promise<Person[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT u.id, u.name FROM coaching c JOIN users u ON u.id = c.trainer_id WHERE c.client_id = ? ORDER BY u.name",
+  ).bind(me).all<Person>();
+  return results;
+}
+
+/** I can see someone's lifts if it's me or I'm their trainer. */
+async function canSee(env: Env, me: string, userId: string): Promise<boolean> {
+  if (me === userId) return true;
+  const row = await env.DB.prepare("SELECT 1 FROM coaching WHERE trainer_id = ? AND client_id = ?").bind(me, userId).first();
+  return row !== null;
+}
+
+async function mustSee(env: Env, me: string, userId: string) {
+  if (!(await canSee(env, me, userId))) throw new HttpError(403, "Not one of your people");
+}
+
+/** In a session, anyone taking part (or a trainer of anyone taking part) can view it and log for everyone in it. */
+async function sessionAccess(env: Env, me: string, sessionId: string): Promise<{ people: string[]; date: string; created_by: string | null }> {
+  const s = await env.DB.prepare("SELECT date, created_by FROM sessions WHERE id = ?").bind(sessionId).first<{ date: string; created_by: string | null }>();
+  if (!s) throw new HttpError(404, "No such session");
+  const { results } = await env.DB.prepare("SELECT user_id FROM session_people WHERE session_id = ?").bind(sessionId).all<{ user_id: string }>();
+  const people = results.map((r) => r.user_id);
+  if (s.created_by === me || people.includes(me)) return { people, ...s };
+  for (const p of people) if (await canSee(env, me, p)) return { people, ...s };
+  throw new HttpError(404, "No such session");
+}
+
+async function me(env: Env, userId: string) {
+  const user = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(userId).first<Person>();
+  if (!user) throw new HttpError(401, "Signed out");
+  return { user, trainers: await trainersOf(env, userId), clients: await clientsOf(env, userId) };
+}
+
+// ---------- exercises and workouts ----------
+
+/** Finds an exercise by name or makes it. */
+async function exerciseFor(env: Env, userId: string, item: { exerciseId?: string | null; name?: string; kind?: string }): Promise<Exercise> {
+  if (item.exerciseId) {
+    const ex = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(item.exerciseId).first<Exercise>();
+    if (!ex) throw new HttpError(400, "Unknown exercise");
+    return ex;
+  }
+  const name = titleCase(str(item.name, "Exercise name", 80));
+  const kind = (KINDS as string[]).includes(item.kind ?? "") ? (item.kind as Kind) : "weight";
+  const existing = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE lower(name) = lower(?)").bind(name).first<Exercise>();
+  if (existing) return existing;
+  const ex: Exercise = { id: newId(), name, kind };
+  await env.DB.prepare("INSERT INTO exercises (id, name, kind, created_by, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(ex.id, ex.name, ex.kind, userId, now()).run();
+  await remember(env, ex.name, ex.id);
+  return ex;
+}
+
+/** Remembers that a line (or a name) means this exercise. A later correction replaces it. */
+async function remember(env: Env, text: string, exerciseId: string) {
+  const alias = normalize(text);
+  if (!alias) return;
+  await env.DB.prepare("INSERT INTO exercise_aliases (alias, exercise_id) VALUES (?, ?) ON CONFLICT(alias) DO UPDATE SET exercise_id = excluded.exercise_id")
+    .bind(alias, exerciseId).run();
+}
+
+interface ItemIn { line?: string; prescription?: string | null; exerciseId?: string | null; name?: string; kind?: string }
+
+async function workoutJson(env: Env, id: string) {
+  const w = await env.DB.prepare(
+    "SELECT w.id, w.title, w.text, w.saved, w.author_id, u.name AS author_name, w.created_at, w.updated_at FROM workouts w JOIN users u ON u.id = w.author_id WHERE w.id = ?",
+  ).bind(id).first<Record<string, unknown>>();
+  if (!w) throw new HttpError(404, "No such workout");
+  const { results } = await env.DB.prepare(
+    "SELECT i.position, i.line, i.prescription, e.id AS exercise_id, e.name, e.kind FROM workout_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.workout_id = ? ORDER BY i.position",
+  ).bind(id).all<Record<string, unknown>>();
+  return {
+    id: w.id, title: w.title, text: w.text, saved: w.saved === 1,
+    author: { id: w.author_id, name: w.author_name }, createdAt: w.created_at, updatedAt: w.updated_at,
+    items: results.map((r) => ({
+      position: r.position, line: r.line, prescription: r.prescription,
+      exercise: { id: r.exercise_id, name: r.name, kind: r.kind },
+    })),
+  };
+}
+
+/** Workouts I can use: mine, my trainers' and my clients'. */
+async function canUseWorkout(env: Env, userId: string, workoutId: string) {
+  const w = await env.DB.prepare("SELECT author_id FROM workouts WHERE id = ?").bind(workoutId).first<{ author_id: string }>();
+  if (!w) throw new HttpError(404, "No such workout");
+  if (w.author_id === userId) return w;
+  const linked = await env.DB.prepare(
+    "SELECT 1 FROM coaching WHERE (trainer_id = ? AND client_id = ?) OR (trainer_id = ? AND client_id = ?)",
+  ).bind(w.author_id, userId, userId, w.author_id).first();
+  if (!linked) throw new HttpError(404, "No such workout");
+  return w;
+}
+
+async function saveWorkout(env: Env, userId: string, b: { title?: string; text?: string; saved?: boolean; items?: ItemIn[] }) {
+  const items = Array.isArray(b.items) ? b.items.slice(0, 60) : [];
+  if (items.length === 0) throw new HttpError(400, "A workout needs at least one exercise");
+  const text = typeof b.text === "string" ? b.text.slice(0, 10_000) : items.map((i) => i.line ?? i.name ?? "").join("\n");
+  const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 80) : defaultTitle(items);
+  const id = newId();
+  const t = now();
+  await env.DB.prepare("INSERT INTO workouts (id, author_id, title, text, saved, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, userId, title, text, b.saved ? 1 : 0, t, t).run();
+  let position = 0;
+  for (const item of items) {
+    const ex = await exerciseFor(env, userId, item);
+    const line = typeof item.line === "string" && item.line.trim() ? item.line.trim().slice(0, 200) : ex.name;
+    await env.DB.prepare("INSERT INTO workout_items (workout_id, position, exercise_id, line, prescription) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, position++, ex.id, line, typeof item.prescription === "string" ? item.prescription.slice(0, 40) : null).run();
+    await remember(env, line, ex.id);
+  }
+  return workoutJson(env, id);
+}
+
+function defaultTitle(items: ItemIn[]): string {
+  const names = items.slice(0, 2).map((i) => titleCase(i.name ?? i.line ?? "")).filter(Boolean);
+  return names.join(", ") + (items.length > 2 ? "…" : "") || "Workout";
+}
+
+// ---------- sessions ----------
+
+async function startSession(env: Env, userId: string, b: { workoutId?: string; date?: string; people?: string[]; title?: string }) {
+  const workoutId = str(b.workoutId, "workoutId", 64);
+  await canUseWorkout(env, userId, workoutId);
+  const date = isDate(b.date) ? b.date : today();
+  const people = [...new Set(Array.isArray(b.people) && b.people.length ? b.people : [userId])].slice(0, 20);
+  for (const p of people) await mustSee(env, userId, p);
+  const w = await workoutJson(env, workoutId);
+
+  const id = newId();
+  const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 80) : String(w.title);
+  const stmts = [
+    env.DB.prepare("INSERT INTO sessions (id, workout_id, title, date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, workoutId, title, date, userId, now()),
+    ...w.items.map((i) => env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, i.position, i.exercise.id, i.line, i.prescription)),
+    ...people.map((p) => env.DB.prepare("INSERT INTO session_people (session_id, user_id) VALUES (?, ?)").bind(id, p)),
+  ];
+  await env.DB.batch(stmts);
+  return sessionJson(env, id);
+}
+
+interface SetOut { setNo: number; weight: number | null; reps: number | null; seconds: number | null; done: boolean }
+
+/** A whole session: each exercise, and for each person their sets, last time and bests. */
+async function sessionJson(env: Env, id: string) {
+  const s = await env.DB.prepare("SELECT id, workout_id, title, date, created_by, created_at, finished_at FROM sessions WHERE id = ?")
+    .bind(id).first<Record<string, unknown>>();
+  if (!s) throw new HttpError(404, "No such session");
+  const people = (await env.DB.prepare(
+    "SELECT u.id, u.name FROM session_people p JOIN users u ON u.id = p.user_id WHERE p.session_id = ? ORDER BY u.name",
+  ).bind(id).all<Person>()).results;
+  const items = (await env.DB.prepare(
+    "SELECT i.position, i.line, i.prescription, e.id AS exercise_id, e.name, e.kind FROM session_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.session_id = ? ORDER BY i.position",
+  ).bind(id).all<{ position: number; line: string; prescription: string | null; exercise_id: string; name: string; kind: Kind }>()).results;
+  const sets = (await env.DB.prepare(
+    "SELECT user_id, position, set_no, weight, reps, seconds, done FROM sets WHERE session_id = ? ORDER BY position, set_no",
+  ).bind(id).all<{ user_id: string; position: number; set_no: number; weight: number | null; reps: number | null; seconds: number | null; done: number }>()).results;
+
+  // Everyone's other sets for these exercises, for "last time" and bests.
+  const exIds = [...new Set(items.map((i) => i.exercise_id))];
+  const history = people.length && exIds.length ? (await env.DB.prepare(
+    `SELECT session_id, user_id, exercise_id, date, set_no, weight, reps, seconds FROM sets
+     WHERE session_id != ? AND user_id IN (${people.map(() => "?").join(",")}) AND exercise_id IN (${exIds.map(() => "?").join(",")})
+       AND date <= ? AND done = 1
+     ORDER BY date DESC, session_id, set_no`,
+  ).bind(id, ...people.map((p) => p.id), ...exIds, s.date).all<{
+    session_id: string; user_id: string; exercise_id: string; date: string; set_no: number;
+    weight: number | null; reps: number | null; seconds: number | null;
+  }>()).results : [];
+
+  const stats = new Map<string, { lastTime: { date: string; sets: SetOut[] } | null; best: ReturnType<typeof summarize> }>();
+  for (const p of people) {
+    for (const exId of exIds) {
+      const mine = history.filter((h) => h.user_id === p.id && h.exercise_id === exId);
+      let lastTime: { date: string; sets: SetOut[] } | null = null;
+      if (mine.length) {
+        const sid = mine[0].session_id;
+        lastTime = {
+          date: mine[0].date,
+          sets: mine.filter((h) => h.session_id === sid).sort((a, b) => a.set_no - b.set_no)
+            .map((h) => ({ setNo: h.set_no, weight: h.weight, reps: h.reps, seconds: h.seconds, done: true })),
+        };
+      }
+      const best = summarize(dailyPoints(mine as SetRow[]), String(s.date));
+      stats.set(`${p.id}|${exId}`, { lastTime, best });
+    }
+  }
+
+  return {
+    id: s.id, workoutId: s.workout_id, title: s.title, date: s.date, createdBy: s.created_by,
+    createdAt: s.created_at, finishedAt: s.finished_at, people,
+    items: items.map((i) => ({
+      position: i.position, line: i.line, prescription: i.prescription,
+      exercise: { id: i.exercise_id, name: i.name, kind: i.kind },
+      people: people.map((p) => {
+        const st = stats.get(`${p.id}|${i.exercise_id}`);
+        return {
+          userId: p.id,
+          sets: sets.filter((x) => x.user_id === p.id && x.position === i.position)
+            .map((x) => ({ setNo: x.set_no, weight: x.weight, reps: x.reps, seconds: x.seconds, done: x.done === 1 })),
+          lastTime: st?.lastTime ?? null,
+          maxWeight: st?.best.maxWeight ?? null,
+          maxWeightReps: st?.best.maxWeightReps ?? null,
+          bestE1rm: st?.best.bestE1rm ?? null,
+          bestReps: st?.best.bestReps ?? null,
+          bestSeconds: st?.best.bestSeconds ?? null,
+        };
+      }),
+    })),
+  };
+}
+
+/** Replaces one person's sets for one exercise in a session. Sending the whole list keeps it simple and safe to retry. */
+async function putSets(env: Env, me: string, sessionId: string, b: { userId?: string; position?: number; sets?: unknown[] }) {
+  const access = await sessionAccess(env, me, sessionId);
+  const userId = str(b.userId, "userId", 64);
+  if (!access.people.includes(userId)) throw new HttpError(400, "That person isn't in this session");
+  const position = Number(b.position);
+  const item = await env.DB.prepare("SELECT exercise_id FROM session_items WHERE session_id = ? AND position = ?")
+    .bind(sessionId, position).first<{ exercise_id: string }>();
+  if (!item) throw new HttpError(400, "No such exercise in this session");
+  const list = (Array.isArray(b.sets) ? b.sets : []).slice(0, 30) as Record<string, unknown>[];
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sets WHERE session_id = ? AND user_id = ? AND position = ?").bind(sessionId, userId, position),
+    ...list.map((x, i) => env.DB.prepare(
+      "INSERT INTO sets (session_id, user_id, position, set_no, exercise_id, date, weight, reps, seconds, done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(sessionId, userId, position, i + 1, item.exercise_id, access.date, num(x.weight), num(x.reps), num(x.seconds), x.done === false ? 0 : 1, t)),
+  ]);
+  return { ok: true };
+}
+
+async function addSessionItem(env: Env, me: string, sessionId: string, b: ItemIn) {
+  await sessionAccess(env, me, sessionId);
+  const ex = await exerciseFor(env, me, b);
+  const row = await env.DB.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM session_items WHERE session_id = ?").bind(sessionId).first<{ next: number }>();
+  const line = typeof b.line === "string" && b.line.trim() ? b.line.trim().slice(0, 200) : ex.name;
+  await env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription) VALUES (?, ?, ?, ?, ?)")
+    .bind(sessionId, row?.next ?? 0, ex.id, line, typeof b.prescription === "string" ? b.prescription.slice(0, 40) : null).run();
+  return sessionJson(env, sessionId);
+}
+
+async function listSessions(env: Env, me: string, userId: string, limit: number) {
+  await mustSee(env, me, userId);
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.title, s.date, s.finished_at,
+            (SELECT COUNT(*) FROM session_items i WHERE i.session_id = s.id) AS exercises,
+            (SELECT COUNT(*) FROM sets x WHERE x.session_id = s.id AND x.user_id = ? AND x.done = 1) AS sets,
+            (SELECT GROUP_CONCAT(name, ', ') FROM (SELECT u.name FROM session_people sp JOIN users u ON u.id = sp.user_id WHERE sp.session_id = s.id ORDER BY u.name)) AS people
+     FROM sessions s JOIN session_people p ON p.session_id = s.id
+     WHERE p.user_id = ? ORDER BY s.date DESC, s.created_at DESC LIMIT ?`,
+  ).bind(userId, userId, limit).all<Record<string, unknown>>();
+  return results.map((r) => ({
+    id: r.id, title: r.title, date: r.date, finishedAt: r.finished_at,
+    exercises: r.exercises, sets: r.sets, people: r.people,
+  }));
+}
+
+// ---------- progress ----------
+
+async function progress(env: Env, me: string, userId: string) {
+  await mustSee(env, me, userId);
+  const { results } = await env.DB.prepare(
+    `SELECT x.exercise_id, e.name, e.kind, x.date, x.weight, x.reps, x.seconds
+     FROM sets x JOIN exercises e ON e.id = x.exercise_id
+     WHERE x.user_id = ? AND x.done = 1 ORDER BY x.date`,
+  ).bind(userId).all<{ exercise_id: string; name: string; kind: Kind } & SetRow>();
+  const since = shiftDate(today(), -90);
+  const byExercise = new Map<string, { name: string; kind: Kind; rows: SetRow[] }>();
+  for (const r of results) {
+    let e = byExercise.get(r.exercise_id);
+    if (!e) byExercise.set(r.exercise_id, (e = { name: r.name, kind: r.kind, rows: [] }));
+    e.rows.push(r);
+  }
+  return [...byExercise.entries()]
+    .filter(([, e]) => e.kind !== "checkoff")
+    .map(([id, e]) => {
+      const points = dailyPoints(e.rows);
+      const s = summarize(points, since);
+      return {
+        exercise: { id, name: e.name, kind: e.kind },
+        ...s,
+        e1rmChange: s.bestE1rm !== null && s.e1rmThen !== null ? Math.round((s.bestE1rm - s.e1rmThen) * 10) / 10 : null,
+        recent: points.slice(-12).map((p) => ({ date: p.date, e1rm: p.e1rm, bestReps: p.bestReps, bestSeconds: p.bestSeconds })),
+      };
+    })
+    .sort((a, b) => (b.lastDate ?? "").localeCompare(a.lastDate ?? ""));
+}
+
+async function exerciseHistory(env: Env, me: string, userId: string, exerciseId: string) {
+  await mustSee(env, me, userId);
+  const ex = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(exerciseId).first<Exercise>();
+  if (!ex) throw new HttpError(404, "No such exercise");
+  const { results } = await env.DB.prepare(
+    "SELECT session_id, date, set_no, weight, reps, seconds FROM sets WHERE user_id = ? AND exercise_id = ? AND done = 1 ORDER BY date, session_id, set_no",
+  ).bind(userId, exerciseId).all<{ session_id: string } & SetRow & { set_no: number }>();
+  const points = dailyPoints(results);
+  const sessions: { sessionId: string; date: string; sets: SetOut[] }[] = [];
+  for (const r of results) {
+    let s = sessions.find((x) => x.sessionId === r.session_id);
+    if (!s) sessions.push((s = { sessionId: r.session_id, date: r.date, sets: [] }));
+    s.sets.push({ setNo: r.set_no, weight: r.weight, reps: r.reps, seconds: r.seconds, done: true });
+  }
+  return { exercise: ex, summary: summarize(points, shiftDate(today(), -90)), points, sessions: sessions.reverse() };
+}
+
+// ---------- routing ----------
+
+type Handler = (req: Request, env: Env, params: string[], userId: string) => Promise<unknown>;
+const routes: [string, RegExp, Handler][] = [];
+const route = (method: string, path: string, h: Handler) =>
+  routes.push([method, new RegExp("^" + path.replace(/:\w+/g, "([^/]+)") + "/?$"), h]);
+
+route("GET", "/me", async (_r, env, _p, u) => me(env, u));
+route("PATCH", "/me", async (r, env, _p, u) => {
+  const b = await body<{ name?: string }>(r);
+  await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(str(b.name, "Name", 60), u).run();
+  return me(env, u);
+});
+route("DELETE", "/me", async (_r, env, _p, u) => {
+  // Deleting an account removes the person, their sets and sign-ins. Workouts they wrote go too;
+  // sessions others did from them keep their own copy of the exercises.
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sets WHERE user_id = ?").bind(u),
+    env.DB.prepare("DELETE FROM session_people WHERE user_id = ?").bind(u),
+    env.DB.prepare("DELETE FROM workout_items WHERE workout_id IN (SELECT id FROM workouts WHERE author_id = ?)").bind(u),
+    env.DB.prepare("UPDATE sessions SET workout_id = NULL WHERE workout_id IN (SELECT id FROM workouts WHERE author_id = ?)").bind(u),
+    env.DB.prepare("DELETE FROM workouts WHERE author_id = ?").bind(u),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(u),
+  ]);
+  return { ok: true };
+});
+route("POST", "/auth/signout", async (r, env) => {
+  const t = (r.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
+  await env.DB.prepare("DELETE FROM auth_tokens WHERE token_hash = ?").bind(await sha256(t)).run();
+  return { ok: true };
+});
+
+route("POST", "/invites", async (r, env, _p, u) => {
+  const b = await body<{ kind?: string }>(r);
+  const kind = b.kind === "trainer" ? "trainer" : "client";
+  const code = inviteCode();
+  const expires = new Date(Date.now() + 7 * 86400_000).toISOString();
+  await env.DB.prepare("INSERT INTO invites (code, from_user, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(code, u, kind, now(), expires).run();
+  return { code, kind, expiresAt: expires };
+});
+route("POST", "/invites/accept", async (r, env, _p, u) => {
+  const b = await body<{ code?: string }>(r);
+  const code = str(b.code, "Code", 12).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const inv = await env.DB.prepare("SELECT from_user, kind, expires_at, used_by FROM invites WHERE code = ?")
+    .bind(code).first<{ from_user: string; kind: string; expires_at: string; used_by: string | null }>();
+  if (!inv || inv.used_by || inv.expires_at < now()) throw new HttpError(404, "That code isn't valid. Ask for a new one.");
+  if (inv.from_user === u) throw new HttpError(400, "That's your own code. Send it to the other person.");
+  const [trainer, client] = inv.kind === "client" ? [inv.from_user, u] : [u, inv.from_user];
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO coaching (trainer_id, client_id, created_at) VALUES (?, ?, ?)").bind(trainer, client, now()),
+    env.DB.prepare("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?").bind(u, now(), code),
+  ]);
+  return me(env, u);
+});
+route("DELETE", "/people/:id", async (_r, env, p, u) => {
+  await env.DB.prepare("DELETE FROM coaching WHERE (trainer_id = ? AND client_id = ?) OR (trainer_id = ? AND client_id = ?)")
+    .bind(u, p[0], p[0], u).run();
+  return me(env, u);
+});
+
+route("GET", "/exercises", async (_r, env) => {
+  const { results } = await env.DB.prepare("SELECT id, name, kind FROM exercises ORDER BY name").all();
+  return results;
+});
+route("PATCH", "/exercises/:id", async (r, env, p) => {
+  const b = await body<{ name?: string; kind?: string }>(r);
+  const ex = await env.DB.prepare("SELECT id FROM exercises WHERE id = ?").bind(p[0]).first();
+  if (!ex) throw new HttpError(404, "No such exercise");
+  if (b.name !== undefined) {
+    const name = titleCase(str(b.name, "Name", 80));
+    const clash = await env.DB.prepare("SELECT id FROM exercises WHERE lower(name) = lower(?) AND id != ?").bind(name, p[0]).first();
+    if (clash) throw new HttpError(409, "There's already an exercise with that name");
+    await env.DB.prepare("UPDATE exercises SET name = ? WHERE id = ?").bind(name, p[0]).run();
+    await remember(env, name, p[0]);
+  }
+  if (b.kind !== undefined) {
+    if (!(KINDS as string[]).includes(b.kind)) throw new HttpError(400, "Unknown kind");
+    await env.DB.prepare("UPDATE exercises SET kind = ? WHERE id = ?").bind(b.kind, p[0]).run();
+  }
+  return env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(p[0]).first();
+});
+
+route("POST", "/interpret", async (r, env) => {
+  const b = await body<{ text?: string }>(r);
+  return { items: await interpret(env, str(b.text, "Workout", 10_000)) };
+});
+
+route("GET", "/workouts", async (_r, env, _p, u) => {
+  const { results } = await env.DB.prepare(
+    `SELECT w.id, w.title, w.updated_at, u.id AS author_id, u.name AS author_name,
+            (SELECT COUNT(*) FROM workout_items i WHERE i.workout_id = w.id) AS exercises,
+            (SELECT MAX(s.date) FROM sessions s WHERE s.workout_id = w.id) AS last_done
+     FROM workouts w JOIN users u ON u.id = w.author_id
+     WHERE w.saved = 1 AND (w.author_id = ?
+       OR w.author_id IN (SELECT trainer_id FROM coaching WHERE client_id = ?)
+       OR w.author_id IN (SELECT client_id FROM coaching WHERE trainer_id = ?))
+     ORDER BY w.updated_at DESC`,
+  ).bind(u, u, u).all<Record<string, unknown>>();
+  return results.map((w) => ({
+    id: w.id, title: w.title, updatedAt: w.updated_at, author: { id: w.author_id, name: w.author_name },
+    exercises: w.exercises, lastDone: w.last_done,
+  }));
+});
+route("POST", "/workouts", async (r, env, _p, u) => saveWorkout(env, u, await body(r)));
+route("GET", "/workouts/:id", async (_r, env, p, u) => { await canUseWorkout(env, u, p[0]); return workoutJson(env, p[0]); });
+route("PATCH", "/workouts/:id", async (r, env, p, u) => {
+  await canUseWorkout(env, u, p[0]);
+  const b = await body<{ title?: string; saved?: boolean }>(r);
+  if (b.title !== undefined) await env.DB.prepare("UPDATE workouts SET title = ?, updated_at = ? WHERE id = ?").bind(str(b.title, "Title", 80), now(), p[0]).run();
+  if (b.saved !== undefined) await env.DB.prepare("UPDATE workouts SET saved = ?, updated_at = ? WHERE id = ?").bind(b.saved ? 1 : 0, now(), p[0]).run();
+  return workoutJson(env, p[0]);
+});
+
+route("GET", "/sessions", async (r, env, _p, u) => {
+  const url = new URL(r.url);
+  return listSessions(env, u, url.searchParams.get("user") || u, Math.min(Number(url.searchParams.get("limit")) || 30, 200));
+});
+route("POST", "/sessions", async (r, env, _p, u) => startSession(env, u, await body(r)));
+route("GET", "/sessions/:id", async (_r, env, p, u) => { await sessionAccess(env, u, p[0]); return sessionJson(env, p[0]); });
+route("PUT", "/sessions/:id/sets", async (r, env, p, u) => putSets(env, u, p[0], await body(r)));
+route("POST", "/sessions/:id/items", async (r, env, p, u) => addSessionItem(env, u, p[0], await body(r)));
+route("POST", "/sessions/:id/finish", async (_r, env, p, u) => {
+  await sessionAccess(env, u, p[0]);
+  await env.DB.prepare("UPDATE sessions SET finished_at = COALESCE(finished_at, ?) WHERE id = ?").bind(now(), p[0]).run();
+  return sessionJson(env, p[0]);
+});
+route("PATCH", "/sessions/:id", async (r, env, p, u) => {
+  const access = await sessionAccess(env, u, p[0]);
+  const b = await body<{ date?: string; title?: string; finished?: boolean }>(r);
+  if (b.date !== undefined) {
+    if (!isDate(b.date)) throw new HttpError(400, "Date should be YYYY-MM-DD");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE sessions SET date = ? WHERE id = ?").bind(b.date, p[0]),
+      env.DB.prepare("UPDATE sets SET date = ? WHERE session_id = ?").bind(b.date, p[0]),
+    ]);
+  }
+  if (b.title !== undefined) await env.DB.prepare("UPDATE sessions SET title = ? WHERE id = ?").bind(str(b.title, "Title", 80), p[0]).run();
+  if (b.finished === false) await env.DB.prepare("UPDATE sessions SET finished_at = NULL WHERE id = ?").bind(p[0]).run();
+  void access;
+  return sessionJson(env, p[0]);
+});
+route("DELETE", "/sessions/:id", async (_r, env, p, u) => {
+  await sessionAccess(env, u, p[0]);
+  await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(p[0]).run();
+  return { ok: true };
+});
+
+route("GET", "/progress", async (r, env, _p, u) => progress(env, u, new URL(r.url).searchParams.get("user") || u));
+route("GET", "/progress/:exerciseId", async (r, env, p, u) =>
+  exerciseHistory(env, u, new URL(r.url).searchParams.get("user") || u, p[0]));
+
+async function signIn(req: Request, env: Env, path: string): Promise<Response> {
+  if (path === "/auth/apple") {
+    const b = await body<{ identityToken?: string; name?: string }>(req);
+    let identity;
+    try {
+      identity = await verifyAppleToken(str(b.identityToken, "identityToken", 4000), env);
+    } catch (err) {
+      throw new HttpError(401, `Sign in with Apple didn't check out: ${err instanceof Error ? err.message : err}`);
+    }
+    let user = await env.DB.prepare("SELECT id, name FROM users WHERE apple_sub = ?").bind(identity.sub).first<Person>();
+    const name = typeof b.name === "string" ? b.name.trim().slice(0, 60) : "";
+    if (!user) {
+      user = { id: newId(), name };
+      await env.DB.prepare("INSERT INTO users (id, apple_sub, name, created_at) VALUES (?, ?, ?, ?)").bind(user.id, identity.sub, name, now()).run();
+    } else if (!user.name && name) {
+      await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, user.id).run();
+    }
+    return json({ token: await issueToken(env, user.id), ...(await me(env, user.id)) });
+  }
+  if (path === "/auth/dev" && env.DEV_AUTH === "1") {
+    const b = await body<{ name?: string }>(req);
+    const name = str(b.name, "Name", 60);
+    const sub = `dev:${name.toLowerCase()}`;
+    let user = await env.DB.prepare("SELECT id, name FROM users WHERE apple_sub = ?").bind(sub).first<Person>();
+    if (!user) {
+      user = { id: newId(), name };
+      await env.DB.prepare("INSERT INTO users (id, apple_sub, name, created_at) VALUES (?, ?, ?, ?)").bind(user.id, sub, name, now()).run();
+    }
+    return json({ token: await issueToken(env, user.id), ...(await me(env, user.id)) });
+  }
+  throw new HttpError(404, "Not found");
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    try {
+      if (req.method === "GET" && path === "/") return new Response("DadBod server\n");
+      if (req.method === "POST" && path.startsWith("/auth/") && path !== "/auth/signout") return await signIn(req, env, path);
+      const userId = await authenticate(req, env);
+      if (!userId) throw new HttpError(401, "Signed out");
+      for (const [method, re, handler] of routes) {
+        const m = path.match(re);
+        if (m && method === req.method) return json(await handler(req, env, m.slice(1).map(decodeURIComponent), userId));
+      }
+      throw new HttpError(404, "Not found");
+    } catch (err) {
+      if (err instanceof HttpError) return json({ error: err.message }, err.status);
+      console.error(err);
+      return json({ error: "Something went wrong on the server" }, 500);
+    }
+  },
+} satisfies ExportedHandler<Env>;
