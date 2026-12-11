@@ -1,0 +1,130 @@
+import XCTest
+@testable import DadBodCore
+
+final class StrengthTests: XCTestCase {
+    func testEstimatedOneRepMax() {
+        XCTAssertEqual(Strength.estimatedOneRepMax(weight: 185, reps: 8), 234.3)
+        XCTAssertEqual(Strength.estimatedOneRepMax(weight: 225, reps: 1), 225)
+        XCTAssertNil(Strength.estimatedOneRepMax(weight: 100, reps: 13))
+        XCTAssertNil(Strength.estimatedOneRepMax(weight: nil, reps: 5))
+        XCTAssertEqual(Strength.bestEstimate([SetEntry(weight: 135, reps: 10), SetEntry(weight: 155, reps: 8), SetEntry(weight: 200, reps: 3, done: false)]), 196.3)
+    }
+
+    func testQuickWeights() {
+        XCTAssertEqual(Strength.quickWeights(current: nil, lastTime: 155, max: 165), [145, 150, 155, 160, 165, 170])
+        XCTAssertEqual(Strength.quickWeights(current: 100, lastTime: nil, max: nil), [90, 95, 100, 105, 110])
+        XCTAssertEqual(Strength.quickWeights(current: nil, lastTime: nil, max: nil), [])
+        XCTAssertEqual(Strength.quickWeights(current: 5, lastTime: nil, max: nil), [5, 10, 15])
+    }
+
+    func testNextSet() {
+        let last = [SetEntry(setNo: 1, weight: 135, reps: 10), SetEntry(setNo: 2, weight: 155, reps: 8)]
+        XCTAssertEqual(Strength.nextSet(current: [], lastTime: last).weight, 135)
+        XCTAssertEqual(Strength.nextSet(current: [SetEntry(weight: 140, reps: 10)], lastTime: last).weight, 140)
+        let third = Strength.nextSet(current: [SetEntry(), SetEntry(), SetEntry()], lastTime: [])
+        XCTAssertEqual(third.setNo, 4)
+        XCTAssertNil(third.weight)
+    }
+
+    func testNewBest() {
+        let before = PersonSets(userId: "u", lastTime: LastTime(date: "2026-12-01", sets: []), bestE1rm: 196.3, bestReps: 12, bestSeconds: 40)
+        XCTAssertTrue(Strength.isNewBest(kind: .weight, sets: [SetEntry(weight: 175, reps: 6)], before: before))
+        XCTAssertFalse(Strength.isNewBest(kind: .weight, sets: [SetEntry(weight: 155, reps: 8)], before: before))
+        XCTAssertFalse(Strength.isNewBest(kind: .weight, sets: [SetEntry(weight: 175, reps: 6, done: false)], before: before))
+        XCTAssertTrue(Strength.isNewBest(kind: .timed, sets: [SetEntry(seconds: 45)], before: before))
+        XCTAssertFalse(Strength.isNewBest(kind: .weight, sets: [SetEntry(weight: 100, reps: 5)], before: PersonSets(userId: "u")))
+    }
+
+    func testDescribe() {
+        let sets = [SetEntry(weight: 135, reps: 10), SetEntry(weight: 155, reps: 8), SetEntry(weight: 155, reps: 8)]
+        XCTAssertEqual(Strength.describe(sets, kind: .weight), "135×10, 155×8 ×2")
+        XCTAssertEqual(Strength.describe([SetEntry(weight: 132.5, reps: 5)], kind: .weight), "132.5×5")
+        XCTAssertEqual(Strength.describe([SetEntry(seconds: 45), SetEntry(seconds: 90)], kind: .timed), "45s, 1:30")
+        XCTAssertEqual(Strength.describe([SetEntry(reps: 12)], kind: .bodyweight), "×12")
+    }
+
+    func testDays() {
+        let tz = TimeZone(identifier: "America/Anchorage")!
+        let today = Day.date("2026-12-10", timeZone: tz)!.addingTimeInterval(12 * 3600)
+        XCTAssertEqual(Day.friendly("2026-12-10", today: today, timeZone: tz), "Today")
+        XCTAssertEqual(Day.friendly("2026-12-09", today: today, timeZone: tz), "Yesterday")
+        XCTAssertEqual(Day.friendly("2026-12-03", today: today, timeZone: tz), "Thu Dec 3")
+        XCTAssertEqual(Day.friendly("2025-12-03", today: today, timeZone: tz), "Dec 3, 2025")
+    }
+}
+
+final class DemoBackendTests: XCTestCase {
+    func testDemoTrainingDay() async throws {
+        let demo = DemoBackend(today: "2026-12-10")
+        let me = try await demo.me()
+        XCTAssertEqual(me.user.name, "Alisha")
+        XCTAssertEqual(me.clients.map(\.name), ["Ryan", "Sabrina"])
+
+        let progress = try await demo.progress(userId: "u-ryan")
+        let squat = try XCTUnwrap(progress.first { $0.exercise.name == "Smith Squat" })
+        XCTAssertEqual(squat.days, 12)
+        XCTAssertEqual(squat.maxWeight, 182.5)
+        XCTAssertGreaterThan(squat.e1rmChange ?? 0, 0)
+
+        let s = try await demo.startSession(workoutId: "w-legs", date: "2026-12-10", people: ["u-ryan", "u-sabrina"])
+        let ryanSquat = s.items[2].sets(for: "u-ryan")
+        XCTAssertEqual(ryanSquat.lastTime?.date, "2026-12-03")
+        XCTAssertEqual(ryanSquat.maxWeight, 182.5)
+
+        try await demo.putSets(sessionId: s.id, userId: "u-ryan", position: 2, sets: [SetEntry(weight: 185, reps: 8)])
+        let after = try await demo.session(id: s.id)
+        XCTAssertEqual(after.items[2].sets(for: "u-ryan").sets.first?.weight, 185)
+        let list = try await demo.sessions(userId: "u-ryan")
+        XCTAssertEqual(list.first?.id, s.id)
+    }
+}
+
+/// Runs the Swift client against a real server. Start one locally first:
+///   cd server && npx wrangler d1 migrations apply dadbod --local && npx wrangler dev --local --var DEV_AUTH:1
+/// then: DADBOD_SERVER_URL=http://127.0.0.1:8787 swift test
+final class ServerTests: XCTestCase {
+    func testAgainstServer() async throws {
+        guard let base = ProcessInfo.processInfo.environment["DADBOD_SERVER_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Set DADBOD_SERVER_URL to run against a local server")
+        }
+        let tag = String(UUID().uuidString.prefix(6))
+        let trainer = APIClient(baseURL: base, token: nil)
+        let client = APIClient(baseURL: base, token: nil)
+        let t = try await trainer.signInForDevelopment(name: "Trainer \(tag)")
+        let c = try await client.signInForDevelopment(name: "Client \(tag)")
+
+        let invite = try await trainer.createInvite(kind: "client")
+        let linked = try await client.acceptInvite(code: invite.code)
+        XCTAssertEqual(linked.trainers.map(\.id), [t.user.id])
+
+        var items = try await trainer.interpret(text: "Smith Squat 3x10\nPlank 45s\nbox jumps")
+        XCTAssertEqual(items.map(\.kind), [.weight, .timed, .bodyweight])
+        XCTAssertEqual(items[0].prescription, "3x10")
+        items[2].name = "Box Jump \(tag)"
+        let workout = try await trainer.saveWorkout(title: "Test \(tag)", text: "", saved: true, items: items)
+        XCTAssertEqual(workout.items.count, 3)
+        let library = try await client.workouts()
+        XCTAssertTrue(library.contains { $0.id == workout.id })
+
+        let s1 = try await trainer.startSession(workoutId: workout.id, date: "2026-12-01", people: [c.user.id])
+        try await client.putSets(sessionId: s1.id, userId: c.user.id, position: 0, sets: [SetEntry(weight: 135, reps: 10), SetEntry(weight: 155, reps: 8)])
+        try await client.putSets(sessionId: s1.id, userId: c.user.id, position: 1, sets: [SetEntry(seconds: 45)])
+        _ = try await client.finish(sessionId: s1.id)
+
+        let s2 = try await trainer.startSession(workoutId: workout.id, date: "2026-12-08", people: [c.user.id])
+        let squat = s2.items[0].sets(for: c.user.id)
+        XCTAssertEqual(squat.lastTime?.sets.map(\.weight), [135, 155])
+        XCTAssertEqual(squat.maxWeight, 155)
+        XCTAssertEqual(squat.bestE1rm, 196.3)
+
+        let progress = try await trainer.progress(userId: c.user.id)
+        XCTAssertEqual(progress.first { $0.exercise.id == squat.userId || $0.exercise.name == "Smith Squat" }?.bestE1rm, 196.3)
+        let history = try await client.history(userId: c.user.id, exerciseId: s2.items[1].exercise.id)
+        XCTAssertEqual(history.summary.bestSeconds, 45)
+
+        _ = try await client.changeDate(sessionId: s2.id, date: "2026-12-09")
+        try await trainer.deleteSession(id: s2.id)
+        try await client.deleteAccount()
+        do { _ = try await client.me(); XCTFail("should be signed out") } catch let e as BackendError { XCTAssertTrue(e.isSignedOut) }
+    }
+}

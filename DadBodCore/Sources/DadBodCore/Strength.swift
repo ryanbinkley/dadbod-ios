@@ -1,0 +1,139 @@
+import Foundation
+
+/// Strength math and number formatting. Matches server/src/strength.ts.
+public enum Strength {
+    /// Sets above this many reps don't count toward the estimate: the formula gets unreliable.
+    public static let e1rmMaxReps = 12
+
+    /// Estimated one-rep max (Epley): weight × (1 + reps ÷ 30). A single is its own weight.
+    public static func estimatedOneRepMax(weight: Double?, reps: Int?) -> Double? {
+        guard let weight, weight > 0, let reps, reps > 0, reps <= e1rmMaxReps else { return nil }
+        if reps == 1 { return weight }
+        return (weight * (1 + Double(reps) / 30) * 10).rounded() / 10
+    }
+
+    /// Best estimate among sets.
+    public static func bestEstimate(_ sets: [SetEntry]) -> Double? {
+        sets.filter(\.done).compactMap { estimatedOneRepMax(weight: $0.weight, reps: $0.reps) }.max()
+    }
+
+    /// Weights to offer as one-tap choices for the next set, lightest first:
+    /// the last weight used, the current max and steps of 5 lb around them.
+    public static func quickWeights(current: Double?, lastTime: Double?, max: Double?, step: Double = 5) -> [Double] {
+        var picks = Set<Double>()
+        let anchor = current ?? lastTime ?? max
+        if let anchor, anchor > 0 {
+            for d in [-2.0, -1, 0, 1, 2] { picks.insert(anchor + d * step) }
+        }
+        if let lastTime, lastTime > 0 { picks.insert(lastTime) }
+        if let max, max > 0 { picks.insert(max); picks.insert(max + step) }
+        return picks.filter { $0 > 0 }.sorted()
+    }
+
+    /// The set to pre-fill when "Add set" is tapped: a copy of this workout's last set, else the
+    /// matching set from last time, else the first set from last time.
+    public static func nextSet(current: [SetEntry], lastTime: [SetEntry]?) -> SetEntry {
+        if let last = current.last {
+            return SetEntry(setNo: current.count + 1, weight: last.weight, reps: last.reps, seconds: last.seconds, done: true)
+        }
+        if let lastTime, !lastTime.isEmpty {
+            let match = lastTime[min(current.count, lastTime.count - 1)]
+            return SetEntry(setNo: current.count + 1, weight: match.weight, reps: match.reps, seconds: match.seconds, done: true)
+        }
+        return SetEntry(setNo: current.count + 1, done: true)
+    }
+
+    /// True if any set beats the previous best estimate (or max reps or time for exercises without weight).
+    public static func isNewBest(kind: ExerciseKind, sets: [SetEntry], before: PersonSets) -> Bool {
+        let done = sets.filter(\.done)
+        switch kind {
+        case .weight:
+            guard let now = bestEstimate(done) else { return false }
+            guard let then = before.bestE1rm else { return before.lastTime != nil }
+            return now > then
+        case .bodyweight:
+            guard let now = done.compactMap(\.reps).max(), let then = before.bestReps else { return false }
+            return now > then
+        case .timed:
+            guard let now = done.compactMap(\.seconds).max(), let then = before.bestSeconds else { return false }
+            return now > then
+        case .checkoff:
+            return false
+        }
+    }
+
+    // MARK: - Formatting
+
+    /// 135 -> "135", 132.5 -> "132.5".
+    public static func pounds(_ w: Double) -> String {
+        w.rounded() == w ? String(Int(w)) : String(format: "%.1f", w)
+    }
+
+    /// 45 -> "45s", 90 -> "1:30".
+    public static func duration(_ s: Int) -> String {
+        s < 60 ? "\(s)s" : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// One set in a few characters: "135×10", "×12", "45s".
+    public static func describe(_ set: SetEntry, kind: ExerciseKind) -> String {
+        switch kind {
+        case .weight:
+            let w = set.weight.map(pounds) ?? "–"
+            return set.reps.map { "\(w)×\($0)" } ?? w
+        case .bodyweight:
+            return set.reps.map { "×\($0)" } ?? "–"
+        case .timed:
+            return set.seconds.map(duration) ?? "–"
+        case .checkoff:
+            return "✓"
+        }
+    }
+
+    /// A list of sets, squashing repeats: "135×10, 155×8 ×2".
+    public static func describe(_ sets: [SetEntry], kind: ExerciseKind) -> String {
+        if kind == .checkoff { return sets.isEmpty ? "" : "Done" }
+        var parts: [(String, Int)] = []
+        for s in sets {
+            let d = describe(s, kind: kind)
+            if let last = parts.last, last.0 == d { parts[parts.count - 1].1 += 1 } else { parts.append((d, 1)) }
+        }
+        return parts.map { $0.1 > 1 ? "\($0.0) ×\($0.1)" : $0.0 }.joined(separator: ", ")
+    }
+}
+
+/// Dates as the server stores them (YYYY-MM-DD, the lifter's own day).
+public enum Day {
+    static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    public static func string(_ date: Date, timeZone: TimeZone = .current) -> String {
+        let f = formatter.copy() as! DateFormatter
+        f.timeZone = timeZone
+        return f.string(from: date)
+    }
+
+    public static func date(_ s: String, timeZone: TimeZone = .current) -> Date? {
+        let f = formatter.copy() as! DateFormatter
+        f.timeZone = timeZone
+        return f.date(from: s)
+    }
+
+    /// "Today", "Yesterday", "Tue Dec 3", or with the year when it isn't this year.
+    public static func friendly(_ s: String, today: Date = Date(), timeZone: TimeZone = .current) -> String {
+        guard let d = date(s, timeZone: timeZone) else { return s }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        if cal.isDate(d, inSameDayAs: today) { return "Today" }
+        if let y = cal.date(byAdding: .day, value: -1, to: today), cal.isDate(d, inSameDayAs: y) { return "Yesterday" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.timeZone = timeZone
+        f.dateFormat = cal.component(.year, from: d) == cal.component(.year, from: today) ? "EEE MMM d" : "MMM d, yyyy"
+        return f.string(from: d)
+    }
+}
