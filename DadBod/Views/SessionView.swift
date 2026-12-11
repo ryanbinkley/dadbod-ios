@@ -1,0 +1,463 @@
+import DadBodCore
+import SwiftUI
+
+/// Doing a workout: each exercise with last time, current max and the sets being logged.
+/// Every change is saved a moment after it's made.
+struct SessionView: View {
+    let sessionId: String
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var session: Session?
+    @State private var personId: String?
+    @State private var saving: [String: Task<Void, Never>] = [:]
+    @State private var error: String?
+    @State private var addingExercise = false
+    @State private var confirmDelete = false
+    @State private var editingDate = false
+
+    private var person: String { personId ?? session?.people.first?.id ?? "" }
+
+    var body: some View {
+        Group {
+            if let session {
+                content(session)
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(session?.title ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .errorAlert($error)
+    }
+
+    @ViewBuilder
+    private func content(_ s: Session) -> some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                header(s)
+                ForEach(s.items, id: \.position) { item in
+                    ExerciseCard(
+                        item: item,
+                        personSets: item.sets(for: person),
+                        finished: s.isFinished,
+                        onChange: { sets in update(position: item.position, sets: sets) }
+                    )
+                }
+                if !s.isFinished {
+                    Button { addingExercise = true } label: {
+                        Label("Add an exercise", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                footer(s)
+            }
+            .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { hideKeyboard() }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button { editingDate = true } label: { Label("Change date", systemImage: "calendar") }
+                    if s.isFinished {
+                        Button { Task { await reopen() } } label: { Label("Keep logging", systemImage: "pencil") }
+                    }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete workout", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
+        .sheet(isPresented: $addingExercise) {
+            AddExerciseSheet { item in
+                addingExercise = false
+                guard let item else { return }
+                Task { await add(item) }
+            }
+        }
+        .sheet(isPresented: $editingDate) {
+            DateSheet(date: Day.date(s.date) ?? Date()) { date in
+                editingDate = false
+                if let date { Task { await changeDate(date) } }
+            }
+            .presentationDetents([.medium])
+        }
+        .confirmationDialog("Delete this workout and everyone's sets in it?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await delete() } }
+        }
+    }
+
+    private func header(_ s: Session) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(Day.friendly(s.date)).font(.subheadline).foregroundStyle(.secondary)
+            if s.people.count > 1 {
+                Picker("Who's logging", selection: Binding(get: { person }, set: { personId = $0 })) {
+                    ForEach(s.people) { p in Text(p.id == model.me?.user.id ? "Me" : p.displayName).tag(p.id) }
+                }
+                .pickerStyle(.segmented)
+            } else if let p = s.people.first, p.id != model.me?.user.id {
+                Text("Logging for \(p.displayName)").font(.headline)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func footer(_ s: Session) -> some View {
+        if s.isFinished {
+            Label("Finished", systemImage: "checkmark.seal.fill")
+                .font(.headline).foregroundStyle(.green).padding(.top, 8)
+        } else {
+            Button {
+                Task { await finish() }
+            } label: {
+                Text("Finish workout").font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 8)
+            .accessibilityIdentifier("Finish workout")
+        }
+    }
+
+    // MARK: - Saving
+
+    private func update(position: Int, sets: [SetEntry]) {
+        guard var s = session, let i = s.items.firstIndex(where: { $0.position == position }) else { return }
+        let userId = person
+        if let j = s.items[i].people.firstIndex(where: { $0.userId == userId }) {
+            s.items[i].people[j].sets = sets
+        } else {
+            s.items[i].people.append(PersonSets(userId: userId, sets: sets))
+        }
+        session = s
+        let key = "\(userId)|\(position)"
+        saving[key]?.cancel()
+        saving[key] = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            do {
+                try await model.backend.putSets(sessionId: sessionId, userId: userId, position: position, sets: sets)
+            } catch {
+                self.error = model.handle(error)
+            }
+        }
+    }
+
+    private func flush() async {
+        for task in saving.values { await task.value }
+    }
+
+    private func load() async {
+        do { session = try await model.backend.session(id: sessionId) }
+        catch { self.error = model.handle(error) }
+    }
+
+    private func finish() async {
+        hideKeyboard()
+        await flush()
+        do {
+            session = try await model.backend.finish(sessionId: sessionId)
+            model.changes += 1
+        } catch { self.error = model.handle(error) }
+    }
+
+    private func reopen() async {
+        do { session = try await model.backend.reopen(sessionId: sessionId) }
+        catch { self.error = model.handle(error) }
+    }
+
+    private func changeDate(_ date: Date) async {
+        await flush()
+        do {
+            session = try await model.backend.changeDate(sessionId: sessionId, date: Day.string(date))
+            model.changes += 1
+        } catch { self.error = model.handle(error) }
+    }
+
+    private func add(_ item: InterpretedItem) async {
+        await flush()
+        do { session = try await model.backend.addItem(sessionId: sessionId, exerciseId: item.exerciseId, name: item.name, kind: item.kind) }
+        catch { self.error = model.handle(error) }
+    }
+
+    private func delete() async {
+        do {
+            try await model.backend.deleteSession(id: sessionId)
+            model.changes += 1
+            dismiss()
+        } catch { self.error = model.handle(error) }
+    }
+}
+
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
+/// One exercise in a workout, for one person.
+struct ExerciseCard: View {
+    let item: SessionItem
+    let personSets: PersonSets
+    let finished: Bool
+    var onChange: ([SetEntry]) -> Void
+
+    @State private var selected: Int?
+
+    private var kind: ExerciseKind { item.exercise.kind }
+    private var sets: [SetEntry] { personSets.sets }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: kind.systemImage).foregroundStyle(.tint)
+                Text(item.exercise.name).font(.headline)
+                if let p = item.prescription {
+                    Text(p).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if Strength.isNewBest(kind: kind, sets: sets, before: personSets) {
+                    Label("New best", systemImage: "trophy.fill")
+                        .font(.caption.weight(.bold)).foregroundStyle(.yellow)
+                }
+            }
+
+            if kind == .checkoff {
+                checkoff
+            } else {
+                history
+                ForEach(Array(sets.enumerated()), id: \.offset) { i, set in
+                    SetRow(number: i + 1, kind: kind, set: binding(i), selected: selected == i, disabled: finished)
+                        .onTapGesture { selected = i }
+                        .contextMenu {
+                            if !finished {
+                                Button(role: .destructive) { remove(i) } label: { Label("Remove set", systemImage: "trash") }
+                            }
+                        }
+                }
+                if kind == .weight, !finished, let i = selected ?? (sets.isEmpty ? nil : sets.count - 1) {
+                    quickWeights(for: i)
+                }
+                if !finished {
+                    HStack {
+                        Button {
+                            var next = sets
+                            next.append(Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets))
+                            selected = next.count - 1
+                            onChange(next)
+                        } label: {
+                            Label(sets.isEmpty && personSets.lastTime != nil ? "Add set (same as last time)" : "Add set", systemImage: "plus.circle.fill")
+                        }
+                        .accessibilityIdentifier("Add set \(item.exercise.name)")
+                        Spacer()
+                        if sets.isEmpty, let last = personSets.lastTime, !last.sets.isEmpty {
+                            Button("Copy all") {
+                                onChange(last.sets.enumerated().map { SetEntry(setNo: $0.offset + 1, weight: $0.element.weight, reps: $0.element.reps, seconds: $0.element.seconds) })
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var checkoff: some View {
+        let isDone = sets.contains { $0.done }
+        return Button {
+            onChange(isDone ? [] : [SetEntry(setNo: 1, done: true)])
+        } label: {
+            Label(isDone ? "Done" : "Mark done", systemImage: isDone ? "checkmark.circle.fill" : "circle")
+                .font(.body.weight(.medium))
+        }
+        .disabled(finished)
+    }
+
+    @ViewBuilder
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let last = personSets.lastTime, !last.sets.isEmpty {
+                Text("Last time (\(Day.friendly(last.date))): \(Strength.describe(last.sets, kind: kind))")
+            } else {
+                Text("First time logging this")
+            }
+            switch kind {
+            case .weight:
+                if let maxW = personSets.maxWeight {
+                    let reps = personSets.maxWeightReps.map { "×\($0)" } ?? ""
+                    let est = personSets.bestE1rm.map { " · Est. 1-rep max \(Strength.pounds($0)) lb" } ?? ""
+                    Text("Max \(Strength.pounds(maxW)) lb\(reps)\(est)")
+                }
+            case .bodyweight:
+                if let r = personSets.bestReps { Text("Best \(r) reps") }
+            case .timed:
+                if let t = personSets.bestSeconds { Text("Best \(Strength.duration(t))") }
+            case .checkoff:
+                EmptyView()
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private func quickWeights(for i: Int) -> some View {
+        let lt = personSets.lastTime?.sets ?? []
+        let lastTimeWeight = lt.isEmpty ? nil : lt[min(i, lt.count - 1)].weight
+        let picks = Strength.quickWeights(current: sets.indices.contains(i) ? sets[i].weight : nil, lastTime: lastTimeWeight, max: personSets.maxWeight)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(picks, id: \.self) { w in
+                    Button {
+                        var next = sets
+                        guard next.indices.contains(i) else { return }
+                        next[i].weight = w
+                        onChange(next)
+                    } label: {
+                        Text(Strength.pounds(w))
+                            .font(.subheadline.weight(sets.indices.contains(i) && sets[i].weight == w ? .bold : .regular))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(sets.indices.contains(i) && sets[i].weight == w ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18),
+                                        in: Capsule())
+                            .overlay(alignment: .topTrailing) {
+                                if w == personSets.maxWeight {
+                                    Text("MAX").font(.system(size: 8, weight: .heavy)).foregroundStyle(.yellow).offset(x: 4, y: -6)
+                                }
+                            }
+                    }
+                    .tint(.primary)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func binding(_ i: Int) -> Binding<SetEntry> {
+        Binding(
+            get: { sets.indices.contains(i) ? sets[i] : SetEntry() },
+            set: { new in
+                var next = sets
+                guard next.indices.contains(i) else { return }
+                next[i] = new
+                onChange(next)
+            })
+    }
+
+    private func remove(_ i: Int) {
+        var next = sets
+        guard next.indices.contains(i) else { return }
+        next.remove(at: i)
+        selected = nil
+        onChange(next)
+    }
+}
+
+/// One set: weight and reps, reps, or seconds, with a done tick.
+struct SetRow: View {
+    let number: Int
+    let kind: ExerciseKind
+    @Binding var set: SetEntry
+    let selected: Bool
+    let disabled: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("\(number)")
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .frame(width: 24, height: 24)
+                .background(selected ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18), in: Circle())
+            switch kind {
+            case .weight:
+                NumberField(value: Binding(get: { set.weight }, set: { set.weight = $0 }), unit: "lb", decimals: true)
+                Text("×").foregroundStyle(.secondary)
+                NumberField(value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }), unit: "reps", decimals: false)
+            case .bodyweight:
+                NumberField(value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }), unit: "reps", decimals: false)
+            case .timed:
+                NumberField(value: Binding(get: { set.seconds.map(Double.init) }, set: { set.seconds = $0.map { Int($0) } }), unit: "sec", decimals: false)
+            case .checkoff:
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+            Button {
+                set.done.toggle()
+            } label: {
+                Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(set.done ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(set.done ? "Done" : "Not done")
+        }
+        .disabled(disabled)
+        .opacity(set.done ? 1 : 0.6)
+    }
+}
+
+/// A compact number box with a unit after it. Empty means not entered.
+struct NumberField: View {
+    @Binding var value: Double?
+    let unit: String
+    let decimals: Bool
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("–", text: $text)
+                .keyboardType(decimals ? .decimalPad : .numberPad)
+                .multilineTextAlignment(.trailing)
+                .font(.body.monospacedDigit().weight(.semibold))
+                .frame(width: decimals ? 62 : 44)
+                .padding(.vertical, 6).padding(.horizontal, 8)
+                .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                .focused($focused)
+                .onChange(of: text) { _, new in
+                    let parsed = Double(new.replacingOccurrences(of: ",", with: "."))
+                    if parsed != value { value = new.isEmpty ? nil : parsed ?? value }
+                }
+            Text(unit).font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { text = format(value) }
+        .onChange(of: value) { _, new in
+            if !focused || Double(text) != new { text = format(new) }
+        }
+    }
+
+    private func format(_ v: Double?) -> String {
+        guard let v else { return "" }
+        return decimals ? Strength.pounds(v) : String(Int(v))
+    }
+}
+
+struct DateSheet: View {
+    @State var date: Date
+    var done: (Date?) -> Void
+
+    var body: some View {
+        NavigationStack {
+            DatePicker("Date", selection: $date, in: ...Date().addingTimeInterval(86400), displayedComponents: .date)
+                .datePickerStyle(.graphical)
+                .padding()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Save") { done(date) } }
+                }
+        }
+    }
+}
+
+/// Add one exercise mid-workout: type it, and it's read the same way as a workout line.
+struct AddExerciseSheet: View {
+    var done: (InterpretedItem?) -> Void
+
+    var body: some View {
+        ExerciseEditor(item: InterpretedItem(line: "Add an exercise", name: "", kind: .weight)) { item in
+            let name = item.name.trimmingCharacters(in: .whitespaces)
+            done(name.isEmpty ? nil : item)
+        }
+    }
+}

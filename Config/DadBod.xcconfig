@@ -1,0 +1,12 @@
+// The bundle ID registered for DadBod in the Apple Developer portal (see docs/SETUP.md).
+// It must match the portal exactly, capitals included (the iPad capitalises the first letter, so
+// it's "Com", as with Deets). server/wrangler.toml's APPLE_BUNDLE_IDS must list the same ID.
+DADBOD_BUNDLE_ID = Com.ryanbinkley.dadbod
+
+// Where DadBod's server lives, e.g. dadbod.example.workers.dev. Just the host: "//" would start a
+// comment here. Not a secret. The Server workflow prints it after the first deploy.
+DADBOD_SERVER_HOST =
+
+// The provisioning profile for manual signing. Empty means Xcode picks one (automatic signing);
+// CI's TestFlight build sets it to the App Store profile it creates.
+DADBOD_PROFILE =
