@@ -72,18 +72,15 @@ final class ScreenshotTests: XCTestCase {
         // Progress: Ryan's lifts.
         app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(app.navigationBars["Progress"].waitForExistence(timeout: 5))
-        let showing = app.buttons["Showing"].firstMatch
-        if showing.waitForExistence(timeout: 3) {
-            showing.tap()
-            // Other tabs stay alive, so a hidden "Ryan" (Today's who's-logging picker) also matches.
-            tapVisible("Ryan", in: app)
-        }
-        let squat = app.staticTexts["Smith Squat"].firstMatch
-        XCTAssertTrue(squat.waitForExistence(timeout: 5))
+        // Other tabs stay alive, so Today's own "Show Ryan" also matches: tap the visible one.
+        tapVisible("Show Ryan", in: app)
+        // Today's open workout also says "Smith Squat", so wait for the visible one.
+        let squat = visibleText("Smith Squat", in: app)
+        XCTAssertNotNil(squat)
         sleep(1)
         snap("07-progress")
 
-        squat.tap()
+        squat?.tap()
         XCTAssertTrue(app.navigationBars["Smith Squat"].waitForExistence(timeout: 5))
         sleep(2)
         snap("08-exercise-progress")
@@ -112,6 +109,18 @@ final class ScreenshotTests: XCTestCase {
             }
             usleep(200_000)
         }
+    }
+
+    /// The first on-screen text with this label, waiting up to 5 seconds for one.
+    private func visibleText(_ label: String, in app: XCUIApplication) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if let t = app.staticTexts.matching(identifier: label).allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                return t
+            }
+            usleep(200_000)
+        }
+        return nil
     }
 
     private func snap(_ name: String) {

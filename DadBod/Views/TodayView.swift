@@ -33,10 +33,10 @@ struct TodayView: View {
 
                 if let me, me.isTrainer {
                     Section {
-                        Picker("Showing", selection: Binding(get: { person }, set: { personId = $0 })) {
-                            ForEach(me.people) { p in Text(p.id == me.user.id ? "Me" : p.displayName).tag(p.id) }
-                        }
+                        PersonChips(me: me, selection: Binding(get: { person }, set: { personId = $0 }))
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
 
                 let open = sessions.filter { $0.finishedAt == nil }

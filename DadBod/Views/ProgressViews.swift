@@ -16,9 +16,11 @@ struct ProgressTab: View {
         NavigationStack {
             List {
                 if let me = model.me, me.isTrainer {
-                    Picker("Showing", selection: Binding(get: { person }, set: { personId = $0 })) {
-                        ForEach(me.people) { p in Text(p.id == me.user.id ? "Me" : p.displayName).tag(p.id) }
+                    Section {
+                        PersonChips(me: me, selection: Binding(get: { person }, set: { personId = $0 }))
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
                 if loaded && entries.isEmpty {
                     Text("Log a workout and your lifts show up here: max weight, estimated 1-rep max and how they're trending.")
