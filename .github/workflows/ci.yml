@@ -46,8 +46,8 @@ jobs:
     name: Build, test and ship (iOS)
     needs: core
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    # Intel Macs: GitHub's arm64 Macs often had no free machine (jobs never started).
-    runs-on: macos-15-intel
+    # macos-latest: the macos-15 and macos-15-intel labels never got a machine for this repo.
+    runs-on: macos-latest
     timeout-minutes: 75
     permissions:
       contents: write   # to publish screenshots to the ci-screenshots branch
