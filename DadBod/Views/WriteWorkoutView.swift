@@ -141,25 +141,27 @@ struct ReviewWorkoutView: View {
                 }
             }
 
-            Section {
-                Button {
-                    Task { await save(start: true) }
-                } label: {
-                    Text(working ? "Starting…" : "Start workout")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(working || items.isEmpty || people.isEmpty)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("Start workout")
-
-                if saveToLibrary {
+            if saveToLibrary {
+                Section {
                     Button("Just save it for later") { Task { await save(start: false) } }
                         .frame(maxWidth: .infinity)
                         .disabled(working || items.isEmpty)
                 }
             }
+        }
+        // Pinned below the list so it's always one tap away, however long the workout is.
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                Task { await save(start: true) }
+            } label: {
+                Text(working ? "Starting…" : "Start workout")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(working || items.isEmpty || people.isEmpty)
+            .accessibilityIdentifier("Start workout")
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(.bar)
         }
         .navigationTitle("Check it")
         .navigationBarTitleDisplayMode(.inline)

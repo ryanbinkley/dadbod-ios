@@ -248,10 +248,11 @@ public struct ExerciseHistory: Codable, Hashable, Sendable {
     public var sessions: [HistorySession]
 }
 
-public struct Invite: Codable, Hashable, Sendable {
+public struct Invite: Codable, Hashable, Sendable, Identifiable {
     public var code: String
     public var kind: String
     public var expiresAt: String
+    public var id: String { code }
 }
 
 /// What to send when saving a workout: an existing exercise, or the name and kind of a new one.

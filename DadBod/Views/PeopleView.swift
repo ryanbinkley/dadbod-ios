@@ -100,10 +100,6 @@ struct PeopleView: View {
     }
 }
 
-extension Invite: Identifiable {
-    public var id: String { code }
-}
-
 struct InviteSheet: View {
     let invite: Invite
     @Environment(AppModel.self) private var model

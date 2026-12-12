@@ -7,6 +7,23 @@ final class ScreenshotTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// The simulator's keyboard shows a one-time "slide to type" tip that covers the screen.
+    private func dismissKeyboardTip(_ app: XCUIApplication) {
+        let tip = app.buttons["Continue"]
+        if tip.waitForExistence(timeout: 2) { tip.tap() }
+    }
+
+    /// Form rows are only created once on screen, so scroll until the row shows up.
+    private func tapRow(_ label: String, in app: XCUIApplication) {
+        let row = app.buttons[label].firstMatch
+        var tries = 0
+        while !(row.exists && row.isHittable) && tries < 5 {
+            app.swipeUp()
+            tries += 1
+        }
+        row.tap()
+    }
+
     func testMainScreens() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-today", "2026-12-10"]
@@ -22,6 +39,7 @@ final class ScreenshotTests: XCTestCase {
         let editor = app.textViews["Workout text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.tap()
+        dismissKeyboardTip(app)
         editor.typeText("Wall squat warmup\nSmith Squat 3x10\nRDL\ncopenhagens\nHip thrust")
         snap("02-write")
         app.buttons["Read it"].tap()
@@ -32,10 +50,9 @@ final class ScreenshotTests: XCTestCase {
         snap("03-check-it")
 
         // Do it for Ryan and Sam instead of Jo.
-        app.buttons["Me"].tap()
-        app.buttons["Ryan"].tap()
-        app.buttons["Sam"].tap()
-        if !start.isHittable { app.swipeUp() }
+        tapRow("Me", in: app)
+        tapRow("Ryan", in: app)
+        tapRow("Sam", in: app)
         start.tap()
 
         let addSquat = app.buttons["Add set Smith Squat"]
