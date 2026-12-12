@@ -57,8 +57,8 @@ final class DemoBackendTests: XCTestCase {
     func testDemoTrainingDay() async throws {
         let demo = DemoBackend(today: "2026-12-10")
         let me = try await demo.me()
-        XCTAssertEqual(me.user.name, "Alisha")
-        XCTAssertEqual(me.clients.map(\.name), ["Ryan", "Sabrina"])
+        XCTAssertEqual(me.user.name, "Jo")
+        XCTAssertEqual(me.clients.map(\.name), ["Ryan", "Sam"])
 
         let progress = try await demo.progress(userId: "u-ryan")
         let squat = try XCTUnwrap(progress.first { $0.exercise.name == "Smith Squat" })
@@ -66,7 +66,7 @@ final class DemoBackendTests: XCTestCase {
         XCTAssertEqual(squat.maxWeight, 182.5)
         XCTAssertGreaterThan(squat.e1rmChange ?? 0, 0)
 
-        let s = try await demo.startSession(workoutId: "w-legs", date: "2026-12-10", people: ["u-ryan", "u-sabrina"])
+        let s = try await demo.startSession(workoutId: "w-legs", date: "2026-12-10", people: ["u-ryan", "u-sam"])
         let ryanSquat = s.items[2].sets(for: "u-ryan")
         XCTAssertEqual(ryanSquat.lastTime?.date, "2026-12-03")
         XCTAssertEqual(ryanSquat.maxWeight, 182.5)

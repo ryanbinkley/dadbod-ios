@@ -1,7 +1,7 @@
 import DadBodCore
 import SwiftUI
 
-/// Saved workouts, Alisha's and your own, to do again with anyone.
+/// Saved workouts, Jo's and your own, to do again with anyone.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()

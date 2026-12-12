@@ -21,7 +21,7 @@ final class AppModel {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-demo") {
             let today = args.firstIndex(of: "-today").flatMap { i in args.indices.contains(i + 1) ? args[i + 1] : nil } ?? Day.string(Date())
-            let who = args.firstIndex(of: "-as").flatMap { i in args.indices.contains(i + 1) ? args[i + 1] : nil } ?? "alisha"
+            let who = args.firstIndex(of: "-as").flatMap { i in args.indices.contains(i + 1) ? args[i + 1] : nil } ?? "jo"
             backend = DemoBackend(today: today, asUser: who)
             isDemo = true
             hasServer = true

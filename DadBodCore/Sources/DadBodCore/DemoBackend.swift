@@ -1,13 +1,13 @@
 import Foundation
 
-/// Sample data kept in memory: Alisha training Ryan and Sabrina, with three months of leg days.
+/// Sample data kept in memory: Jo training Ryan and Sam, with three months of leg days.
 /// Used for screenshots (launch with -demo) and SwiftUI previews. Reads workouts with simple rules.
 public actor DemoBackend: Backend {
     struct StoredSet { var sessionId: String; var userId: String; var position: Int; var exerciseId: String; var date: String; var set: SetEntry }
 
     public let ryan = Person(id: "u-ryan", name: "Ryan")
-    public let alisha = Person(id: "u-alisha", name: "Alisha")
-    public let sabrina = Person(id: "u-sabrina", name: "Sabrina")
+    public let jo = Person(id: "u-jo", name: "Jo")
+    public let sam = Person(id: "u-sam", name: "Sam")
 
     private var meId: String
     private var people: [String: Person] = [:]
@@ -19,12 +19,12 @@ public actor DemoBackend: Backend {
     private var counter = 0
     private let today: String
 
-    /// `today` is the demo's current day (YYYY-MM-DD); `asUser` is "alisha", "ryan" or "sabrina".
-    public init(today: String = Day.string(Date()), asUser: String = "alisha") {
+    /// `today` is the demo's current day (YYYY-MM-DD); `asUser` is "jo", "ryan" or "sam".
+    public init(today: String = Day.string(Date()), asUser: String = "jo") {
         self.today = today
         meId = "u-\(asUser)"
-        for p in [ryan, alisha, sabrina] { people[p.id] = p }
-        coaching = [(alisha.id, ryan.id), (alisha.id, sabrina.id)]
+        for p in [ryan, jo, sam] { people[p.id] = p }
+        coaching = [(jo.id, ryan.id), (jo.id, sam.id)]
         let ex: [(String, ExerciseKind)] = [
             ("Wall Squat Warm-Up", .checkoff), ("Wall Mobility", .checkoff), ("Smith Squat", .weight),
             ("RDL", .weight), ("Lunge", .bodyweight), ("Box Jump", .bodyweight), ("Copenhagen Plank", .timed),
@@ -34,19 +34,19 @@ public actor DemoBackend: Backend {
         let w = Workout(
             id: "w-legs", title: "Leg day A",
             text: "Wall squat warmup\nwall mobility\nSmith Squat 3x10\nRDL 3x8\nLunges\nbox jumps\ncopenhagens 3x30s\ncable leg pulls\ncourtsey step ups\nHam curl",
-            saved: true, author: alisha, createdAt: "2026-09-01T16:00:00Z", updatedAt: "2026-09-01T16:00:00Z",
+            saved: true, author: jo, createdAt: "2026-09-01T16:00:00Z", updatedAt: "2026-09-01T16:00:00Z",
             items: exerciseList.enumerated().map { i, e in
                 WorkoutItem(position: i, line: e.name, prescription: [2: "3x10", 3: "3x8", 6: "3x30s"][i], exercise: e)
             })
         workoutStore[w.id] = w
-        // Twelve weekly sessions for Ryan and Sabrina, getting a little stronger each time.
+        // Twelve weekly sessions for Ryan and Sam, getting a little stronger each time.
         guard let end = Day.date(today) else { return }
         for week in stride(from: 12, through: 1, by: -1) {
             let date = Day.string(Calendar(identifier: .gregorian).date(byAdding: .day, value: -7 * week, to: end)!)
             let id = "s-past-\(week)"
-            sessionStore[id] = Session(id: id, workoutId: w.id, title: w.title, date: date, createdBy: alisha.id,
+            sessionStore[id] = Session(id: id, workoutId: w.id, title: w.title, date: date, createdBy: jo.id,
                                        createdAt: date + "T17:00:00Z", finishedAt: date + "T18:00:00Z",
-                                       people: [ryan, sabrina], items: [])
+                                       people: [ryan, sam], items: [])
             let k = Double(12 - week)
             let plan: [(String, Int, [SetEntry])] = [
                 (ryan.id, 2, [SetEntry(weight: 135 + k * 2.5, reps: 10), SetEntry(weight: 155 + k * 2.5, reps: 8), SetEntry(weight: 155 + k * 2.5, reps: 8)]),
@@ -54,8 +54,8 @@ public actor DemoBackend: Backend {
                 (ryan.id, 9, [SetEntry(weight: 50 + k * 1.25, reps: 12), SetEntry(weight: 50 + k * 1.25, reps: 10)]),
                 (ryan.id, 5, [SetEntry(reps: 8 + Int(k / 3)), SetEntry(reps: 8 + Int(k / 3))]),
                 (ryan.id, 6, [SetEntry(seconds: 25 + Int(k) * 2), SetEntry(seconds: 25 + Int(k) * 2)]),
-                (sabrina.id, 2, [SetEntry(weight: 75 + k * 2.5, reps: 10), SetEntry(weight: 85 + k * 2.5, reps: 8)]),
-                (sabrina.id, 3, [SetEntry(weight: 65 + k * 2.5, reps: 10), SetEntry(weight: 65 + k * 2.5, reps: 10)]),
+                (sam.id, 2, [SetEntry(weight: 75 + k * 2.5, reps: 10), SetEntry(weight: 85 + k * 2.5, reps: 8)]),
+                (sam.id, 3, [SetEntry(weight: 65 + k * 2.5, reps: 10), SetEntry(weight: 65 + k * 2.5, reps: 10)]),
             ]
             for (user, position, entries) in plan {
                 for (n, var s) in entries.enumerated() {

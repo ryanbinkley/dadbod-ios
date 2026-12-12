@@ -1,6 +1,6 @@
 import XCTest
 
-/// Walks the main screens on demo data (Alisha training Ryan and Sabrina) and saves a screenshot
+/// Walks the main screens on demo data (Jo training Ryan and Sam) and saves a screenshot
 /// of each. CI sets SCREENSHOT_DIR (via TEST_RUNNER_SCREENSHOT_DIR) and publishes the PNGs.
 final class ScreenshotTests: XCTestCase {
     override func setUp() {
@@ -17,7 +17,7 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("01-today")
 
-        // Write Alisha's workout and read it.
+        // Write Jo's workout and read it.
         write.tap()
         let editor = app.textViews["Workout text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
@@ -31,10 +31,10 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("03-check-it")
 
-        // Do it for Ryan and Sabrina instead of Alisha.
+        // Do it for Ryan and Sam instead of Jo.
         app.buttons["Me"].tap()
         app.buttons["Ryan"].tap()
-        app.buttons["Sabrina"].tap()
+        app.buttons["Sam"].tap()
         if !start.isHittable { app.swipeUp() }
         start.tap()
 
@@ -48,9 +48,9 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("05-logging")
 
-        app.buttons["Sabrina"].firstMatch.tap()
+        app.buttons["Sam"].firstMatch.tap()
         sleep(1)
-        snap("06-sabrinas-sets")
+        snap("06-sams-sets")
 
         // Progress: Ryan's lifts.
         app.tabBars.buttons["Progress"].tap()

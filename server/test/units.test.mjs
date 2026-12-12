@@ -15,7 +15,7 @@ cable leg pulls
 courtsey step ups
 Ham curl`;
 
-test("reads Alisha's workout one exercise per line", () => {
+test("reads Jo's workout one exercise per line", () => {
   const lines = splitLines(ALISHA);
   assert.equal(lines.length, 10);
   assert.deepEqual(lines.map((l) => l.name), [

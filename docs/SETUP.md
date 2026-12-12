@@ -81,15 +81,15 @@ Never paste them anywhere else (not in chat, not in a file).
 2. Tell Claude the address (it isn't a secret). Claude puts the host in `Config/DadBod.xcconfig`
    as `DADBOD_SERVER_HOST`, and the next push to `main` builds the app and uploads it to TestFlight.
 3. App Store Connect → DadBod → **TestFlight** → **Internal Testing** → **+** → add yourself and
-   Alisha (she needs to be added under **Users and Access** first, with the Developer or Marketing role),
+   your trainer (they need to be added under **Users and Access** first, with the Developer or Marketing role),
    then choose the build. Open the invite email on the iPhone → **View in TestFlight** → **Install**.
 
 ## First run
 
-1. You: open DadBod, **Sign in with Apple**, then **People › Invite my trainer**, and send Alisha the code.
-2. Alisha: sign in, **People › I have a code**, enter it. You're now her client.
-3. Alisha: **People › Invite a client** for Sabrina, who enters the code the same way.
-4. Alisha: **Write a workout**, tick who's training, **Start workout**.
+1. You: open DadBod, **Sign in with Apple**, then **People › Invite my trainer**, and send your trainer the code.
+2. Your trainer: sign in, **People › I have a code**, enter it. You're now their client.
+3. Your trainer: **People › Invite a client** for each training partner, who enters the code the same way.
+4. Your trainer: **Write a workout**, tick who's training, **Start workout**.
 
 ### If something fails
 - **Sign in with Apple says the token is for another app**: the bundle ID in `server/wrangler.toml`
