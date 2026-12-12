@@ -75,8 +75,8 @@ final class ScreenshotTests: XCTestCase {
         let showing = app.buttons["Showing"].firstMatch
         if showing.waitForExistence(timeout: 3) {
             showing.tap()
-            let ryan = app.buttons["Ryan"].firstMatch
-            if ryan.waitForExistence(timeout: 3) { ryan.tap() }
+            // Other tabs stay alive, so a hidden "Ryan" (Today's who's-logging picker) also matches.
+            tapVisible("Ryan", in: app)
         }
         let squat = app.staticTexts["Smith Squat"].firstMatch
         XCTAssertTrue(squat.waitForExistence(timeout: 5))
@@ -95,6 +95,23 @@ final class ScreenshotTests: XCTestCase {
         app.tabBars.buttons["People"].tap()
         sleep(1)
         snap("10-people")
+    }
+
+    override func tearDown() {
+        // Keep a picture of the screen when a step fails, so CI shows what went wrong.
+        if let run = testRun, run.failureCount > 0 { snap("zz-failed") }
+    }
+
+    /// Taps the first on-screen button with this label, waiting up to 3 seconds for one.
+    private func tapVisible(_ label: String, in app: XCUIApplication) {
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            if let b = app.buttons.matching(identifier: label).allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                b.tap()
+                return
+            }
+            usleep(200_000)
+        }
     }
 
     private func snap(_ name: String) {

@@ -32,15 +32,20 @@ struct RootView: View {
         case .signedOut:
             SignInView()
         case .signedIn:
+            // Solid tab bar: long workouts scroll under it, and see-through text clashed.
             TabView {
                 TodayView()
                     .tabItem { Label("Today", systemImage: "figure.strengthtraining.traditional") }
+                    .toolbarBackground(.visible, for: .tabBar)
                 LibraryView()
                     .tabItem { Label("Workouts", systemImage: "list.bullet.rectangle") }
+                    .toolbarBackground(.visible, for: .tabBar)
                 ProgressTab()
                     .tabItem { Label("Progress", systemImage: "chart.line.uptrend.xyaxis") }
+                    .toolbarBackground(.visible, for: .tabBar)
                 PeopleView()
                     .tabItem { Label("People", systemImage: "person.2.fill") }
+                    .toolbarBackground(.visible, for: .tabBar)
             }
         }
     }
