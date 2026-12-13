@@ -51,22 +51,26 @@ struct WriteWorkoutView: View {
                     id: "Warm-up text")
                 box(.work, text: $text, placeholder: "Smith squat 3x10\nRDL\nLunges\ncopenhagens 30s\nHam curl", minHeight: 220,
                     id: "Workout text")
-
-                Button {
-                    Task { await read() }
-                } label: {
-                    HStack {
-                        if reading { ProgressView().tint(.black) }
-                        Text(reading ? "Reading…" : "Read it")
-                    }
-                }
-                .buttonStyle(GoldButtonStyle())
-                .accessibilityIdentifier("Read it")
-                .disabled(reading || (isBlank(text) && isBlank(warmup)))
             }
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        // Pinned, so it stays reachable above the keyboard.
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                Task { await read() }
+            } label: {
+                HStack {
+                    if reading { ProgressView().tint(.black) }
+                    Text(reading ? "Reading…" : "Read it")
+                }
+            }
+            .buttonStyle(GoldButtonStyle())
+            .accessibilityIdentifier("Read it")
+            .disabled(reading || (isBlank(text) && isBlank(warmup)))
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(.bar)
+        }
         .navigationTitle("New workout")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if focus == nil { focus = .work } }
