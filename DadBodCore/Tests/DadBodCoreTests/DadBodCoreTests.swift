@@ -199,3 +199,15 @@ final class PlannedSetsTests: XCTestCase {
         XCTAssertEqual(Strength.plannedSets(lastTime: nil, prescription: "3x10", kind: .checkoff).count, 0)
     }
 }
+
+final class RepeatTests: XCTestCase {
+    func testRepeatCopiesTheExercisesNotTheSets() async throws {
+        let demo = DemoBackend(today: "2026-12-10", asUser: "jo")
+        let again = try await demo.repeatSession(sessionId: "s-past-1", date: "2026-12-10", people: nil)
+        XCTAssertNotEqual(again.id, "s-past-1")
+        XCTAssertNil(again.finishedAt)
+        XCTAssertEqual(again.people.map(\.id), ["u-ryan", "u-sam"])
+        XCTAssertFalse(again.items.isEmpty)
+        XCTAssertTrue(again.items.allSatisfy { $0.people.allSatisfy { $0.sets.isEmpty } })
+    }
+}

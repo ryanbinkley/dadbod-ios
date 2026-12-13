@@ -158,7 +158,8 @@ async function saveWorkout(env: Env, userId: string, b: { title?: string; text?:
   const id = newId();
   const t = now();
   await env.DB.prepare("INSERT INTO workouts (id, author_id, title, text, saved, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, userId, title, text, b.saved ? 1 : 0, t, t).run();
+    // Every workout is kept in Workouts unless it's explicitly saved: false (removed later with PATCH).
+    .bind(id, userId, title, text, b.saved === false ? 0 : 1, t, t).run();
   let position = 0;
   for (const item of items) {
     const ex = await exerciseFor(env, userId, item);
@@ -178,6 +179,30 @@ function defaultTitle(items: ItemIn[]): string {
 }
 
 // ---------- sessions ----------
+
+/** Does a past session again: same exercises, parts and ways of logging, today (or the date given). */
+async function repeatSession(env: Env, userId: string, fromId: string, b: { date?: string; people?: string[] }) {
+  const access = await sessionAccess(env, userId, fromId);
+  const src = await env.DB.prepare("SELECT workout_id, title FROM sessions WHERE id = ?").bind(fromId).first<{ workout_id: string | null; title: string }>();
+  if (!src) throw new HttpError(404, "No such session");
+  const date = isDate(b.date) ? b.date : today();
+  // The same people by default, keeping only those I can log for.
+  const wanted = Array.isArray(b.people) && b.people.length ? b.people : access.people;
+  const people: string[] = [];
+  for (const p of new Set(wanted)) if (await canSee(env, userId, p)) people.push(p);
+  if (people.length === 0) people.push(userId);
+  const id = newId();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO sessions (id, workout_id, title, date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, src.workout_id, src.title, date, userId, now()),
+    env.DB.prepare(
+      `INSERT INTO session_items (session_id, position, exercise_id, line, prescription, kind, section)
+       SELECT ?, position, exercise_id, line, prescription, kind, section FROM session_items WHERE session_id = ?`,
+    ).bind(id, fromId),
+    ...people.slice(0, 20).map((p) => env.DB.prepare("INSERT INTO session_people (session_id, user_id) VALUES (?, ?)").bind(id, p)),
+  ]);
+  return sessionJson(env, id);
+}
 
 async function startSession(env: Env, userId: string, b: { workoutId?: string; date?: string; people?: string[]; title?: string }) {
   const workoutId = str(b.workoutId, "workoutId", 64);
@@ -584,6 +609,7 @@ route("PATCH", "/sessions/:id/items/:position", async (r, env, p, u) => {
   await env.DB.prepare("UPDATE session_items SET kind = ? WHERE session_id = ? AND position = ?").bind(kind, p[0], Number(p[1])).run();
   return sessionJson(env, p[0]);
 });
+route("POST", "/sessions/:id/repeat", async (r, env, p, u) => repeatSession(env, u, p[0], await body(r)));
 route("POST", "/sessions/:id/finish", async (_r, env, p, u) => {
   await sessionAccess(env, u, p[0]);
   await env.DB.prepare("UPDATE sessions SET finished_at = COALESCE(finished_at, ?) WHERE id = ?").bind(now(), p[0]).run();

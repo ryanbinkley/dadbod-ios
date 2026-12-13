@@ -114,7 +114,12 @@ struct TodayView: View {
             if done.isEmpty && !loading {
                 Text("Finished workouts show up here.").foregroundStyle(.secondary)
             }
-            ForEach(done) { s in row(s, live: false) }
+            ForEach(done) { s in
+                row(s, live: false)
+                    .contextMenu {
+                        Button { Task { await repeatWorkout(s.id) } } label: { Label("Repeat this workout", systemImage: "arrow.clockwise") }
+                    }
+            }
         }
     }
 
@@ -147,6 +152,14 @@ struct TodayView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.gold.opacity(live ? 0.6 : 0.18), lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+
+    private func repeatWorkout(_ id: String) async {
+        do {
+            let s = try await model.backend.repeatSession(sessionId: id, date: Day.string(Date()), people: nil)
+            model.changes += 1
+            path.append(Route.session(s.id))
+        } catch { self.error = model.handle(error) }
     }
 
     private func load() async {

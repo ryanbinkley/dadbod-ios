@@ -27,7 +27,7 @@ struct LibraryView: View {
                     .accessibilityIdentifier("Exercise list")
                 }
                 if loaded && workouts.isEmpty {
-                    Text("Workouts you save show up here, ready to start again. Write one and turn on “Save to Workouts”.")
+                    Text("Every workout you write shows up here, ready to do again.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(workouts) { w in

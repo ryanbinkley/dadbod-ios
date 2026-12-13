@@ -171,7 +171,7 @@ public actor DemoBackend: Backend {
             return WorkoutItem(position: i, line: item.line, prescription: item.prescription, exercise: ex,
                                kind: item.kind != ex.kind ? item.kind : nil, section: item.section ?? .work)
         }
-        let w = Workout(id: nextId("w"), title: title.isEmpty ? "Workout" : title, text: text, saved: saved, author: people[meId]!,
+        let w = Workout(id: nextId("w"), title: title.isEmpty ? "Workout" : title, text: text, saved: true, author: people[meId]!,
                         createdAt: today, updatedAt: today + "T23:59:00Z", items: wi)
         workoutStore[w.id] = w
         return w
@@ -225,6 +225,17 @@ public actor DemoBackend: Backend {
                         finishedAt: nil, people: ids.compactMap { people[$0] },
                         items: w.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription, exercise: $0.exercise, people: [], kind: $0.kind, section: $0.section) })
         sessionStore[s.id] = s
+        return try await session(id: s.id)
+    }
+    public func repeatSession(sessionId: String, date: String, people ids: [String]?) async throws -> Session {
+        let src = try await session(id: sessionId)
+        let who = ids.map { $0.compactMap { people[$0] } } ?? src.people
+        let s = Session(id: nextId("s"), workoutId: src.workoutId, title: src.title, date: date, createdBy: meId,
+                        createdAt: date + "T20:00:00Z", finishedAt: nil, people: who,
+                        items: src.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription,
+                                                           exercise: $0.exercise, people: [], kind: $0.kind, section: $0.section) })
+        sessionStore[s.id] = s
+        if let kinds = lineKinds[sessionId] { lineKinds[s.id] = kinds }
         return try await session(id: s.id)
     }
     public func putSets(sessionId: String, userId: String, position: Int, sets new: [SetEntry]) async throws {

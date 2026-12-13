@@ -33,6 +33,8 @@ public protocol Backend: Sendable {
     func sessions(userId: String) async throws -> [SessionSummary]
     func session(id: String) async throws -> Session
     func startSession(workoutId: String, date: String, people: [String]) async throws -> Session
+    /// Does a past workout again on `date`, with the same people unless others are given.
+    func repeatSession(sessionId: String, date: String, people: [String]?) async throws -> Session
     func putSets(sessionId: String, userId: String, position: Int, sets: [SetEntry]) async throws
     func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session
     /// Switches how one line of a session is logged; nil goes back to the exercise's usual kind.
@@ -187,6 +189,10 @@ public final class APIClient: Backend, @unchecked Sendable {
     public func startSession(workoutId: String, date: String, people: [String]) async throws -> Session {
         struct B: Encodable { var workoutId: String; var date: String; var people: [String] }
         return try await send("POST", "sessions", body: B(workoutId: workoutId, date: date, people: people))
+    }
+    public func repeatSession(sessionId: String, date: String, people: [String]?) async throws -> Session {
+        struct B: Encodable { var date: String; var people: [String]? }
+        return try await send("POST", "sessions/\(sessionId)/repeat", body: B(date: date, people: people))
     }
     public func putSets(sessionId: String, userId: String, position: Int, sets: [SetEntry]) async throws {
         struct B: Encodable { var userId: String; var position: Int; var sets: [SetUpload] }

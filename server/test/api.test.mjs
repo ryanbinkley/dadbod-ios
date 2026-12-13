@@ -252,3 +252,30 @@ test("warm-up and working sections", async () => {
   const added = await call(lee.token, "POST", `/sessions/${s.data.id}/items`, { name: "Band Walk", kind: "checkoff", section: "warmup" });
   assert.equal(added.data.items.at(-1).section, "warmup");
 });
+
+test("every workout is saved, and a past one can be repeated", async () => {
+  const max = await signIn("Max");
+  const w = await call(max.token, "POST", "/workouts", { title: "Pull day", items: [
+    { line: "Rows", exerciseId: null, name: "Cable Row", kind: "weight" },
+    { line: "Band walks", exerciseId: null, name: "Band Walk", kind: "checkoff", section: "warmup" },
+  ] });
+  const listed = (await call(max.token, "GET", "/workouts")).data;
+  assert.ok(listed.some((x) => x.id === w.data.id), "written workouts are in Workouts without saving them");
+
+  const s = await call(max.token, "POST", "/sessions", { workoutId: w.data.id, date: "2026-12-01" });
+  await call(max.token, "PUT", `/sessions/${s.data.id}/sets`, { userId: max.user.id, position: 1, sets: [{ weight: 100, reps: 10 }] });
+  await call(max.token, "PATCH", `/sessions/${s.data.id}/items/1`, { kind: "timed" });
+  await call(max.token, "POST", `/sessions/${s.data.id}/finish`);
+
+  const again = await call(max.token, "POST", `/sessions/${s.data.id}/repeat`, { date: "2026-12-08" });
+  assert.equal(again.status, 200);
+  assert.notEqual(again.data.id, s.data.id);
+  assert.equal(again.data.title, "Pull day");
+  assert.equal(again.data.date, "2026-12-08");
+  assert.equal(again.data.finishedAt, null);
+  assert.deepEqual(again.data.items.map((i) => [i.exercise.name, i.section, i.kind]),
+    [["Band Walk", "warmup", "checkoff"], ["Cable Row", "work", "timed"]]);
+  assert.deepEqual(again.data.items[1].people[0].sets, [], "a repeat starts with no sets logged");
+  assert.equal(again.data.items[1].people[0].lastTime.sets[0].weight, 100, "and shows last time");
+  assert.equal((await call((await signIn("Stranger")).token, "POST", `/sessions/${s.data.id}/repeat`, {})).status, 404);
+});

@@ -135,7 +135,6 @@ struct ReviewWorkoutView: View {
     @Environment(AppModel.self) private var model
     /// Named for the day it's written; change it to anything.
     @State private var title = ReviewWorkoutView.dateTitle(Date())
-    @State private var saveToLibrary = false
     @State private var date = Date()
     @State private var people: Set<String> = []
     @State private var editing: InterpretedItem?
@@ -177,7 +176,6 @@ struct ReviewWorkoutView: View {
             Section {
                 TextField("Name (e.g. Leg day A)", text: $title)
                     .accessibilityIdentifier("Workout name")
-                Toggle("Save to Workouts to reuse", isOn: $saveToLibrary)
             }
 
             if let me = model.me {
@@ -198,12 +196,12 @@ struct ReviewWorkoutView: View {
                 }
             }
 
-            if saveToLibrary {
-                Section {
-                    Button("Just save it for later") { Task { await save(start: false) } }
-                        .frame(maxWidth: .infinity)
-                        .disabled(working || items.isEmpty)
-                }
+            Section {
+                Button("Just save it for later") { Task { await save(start: false) } }
+                    .frame(maxWidth: .infinity)
+                    .disabled(working || items.isEmpty)
+            } footer: {
+                Text("Every workout is kept in Workouts, ready to do again.")
             }
         }
         // Pinned below the list so it's always one tap away, however long the workout is.
@@ -258,7 +256,7 @@ struct ReviewWorkoutView: View {
         working = true
         defer { working = false }
         do {
-            let workout = try await model.backend.saveWorkout(title: title, text: text, saved: saveToLibrary, items: items)
+            let workout = try await model.backend.saveWorkout(title: title, text: text, saved: true, items: items)
             model.changes += 1
             guard start, let me = model.me else { done(nil); return }
             let order = me.people.map(\.id).filter { people.contains($0) }

@@ -15,6 +15,9 @@ struct SessionView: View {
     @State private var addingExercise = false
     @State private var confirmDelete = false
     @State private var editingDate = false
+    /// The new session after "Repeat this workout", to open it.
+    @State private var repeatedId: String?
+    @State private var repeating = false
 
     private var person: String { personId ?? session?.people.first?.id ?? "" }
 
@@ -28,6 +31,7 @@ struct SessionView: View {
         }
         .navigationTitle(session?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $repeatedId) { id in SessionView(sessionId: id) }
         .task { await load() }
         .errorAlert($error)
     }
@@ -74,6 +78,7 @@ struct SessionView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    Button { Task { await repeatWorkout() } } label: { Label("Repeat this workout", systemImage: "arrow.clockwise") }
                     Button { editingDate = true } label: { Label("Change date", systemImage: "calendar") }
                     if s.isFinished {
                         Button { Task { await reopen() } } label: { Label("Keep logging", systemImage: "pencil") }
@@ -119,8 +124,17 @@ struct SessionView: View {
     @ViewBuilder
     private func footer(_ s: Session) -> some View {
         if s.isFinished {
-            Label("Finished. Champion.", systemImage: "trophy.fill")
-                .font(.poster(20)).textCase(.uppercase).foregroundStyle(Theme.gold).padding(.top, 8)
+            VStack(spacing: 14) {
+                Label("Finished. Champion.", systemImage: "trophy.fill")
+                    .font(.poster(20)).textCase(.uppercase).foregroundStyle(Theme.gold)
+                Button { Task { await repeatWorkout() } } label: {
+                    Label(repeating ? "Starting…" : "Repeat this workout", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(DarkGoldButtonStyle())
+                .disabled(repeating)
+                .accessibilityIdentifier("Repeat this workout")
+            }
+            .padding(.top, 8)
         } else {
             Button {
                 Task { await finish() }
@@ -172,6 +186,18 @@ struct SessionView: View {
         do {
             session = try await model.backend.finish(sessionId: sessionId)
             model.changes += 1
+        } catch { self.error = model.handle(error) }
+    }
+
+    /// The same exercises again, today, with the same people; sets open filled in from this time.
+    private func repeatWorkout() async {
+        repeating = true
+        defer { repeating = false }
+        await flush()
+        do {
+            let s = try await model.backend.repeatSession(sessionId: sessionId, date: Day.string(Date()), people: nil)
+            model.changes += 1
+            repeatedId = s.id
         } catch { self.error = model.handle(error) }
     }
 
