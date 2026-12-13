@@ -24,6 +24,18 @@ public enum ExerciseKind: String, Codable, CaseIterable, Sendable, Hashable {
     }
 }
 
+/// The part of a workout a line is in.
+public enum WorkoutSection: String, Codable, CaseIterable, Sendable, Hashable {
+    case warmup, work
+
+    public var label: String {
+        switch self {
+        case .warmup: "Warm-up"
+        case .work: "Workout"
+        }
+    }
+}
+
 public struct Person: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -180,13 +192,18 @@ public struct InterpretedItem: Codable, Hashable, Identifiable, Sendable {
     public var source: String
     /// For a new exercise, Claude's suggested tags.
     public var tags: ExerciseTags?
+    /// Which box it was written in; nil means the working sets.
+    public var section: WorkoutSection?
 
-    enum CodingKeys: String, CodingKey { case line, prescription, exerciseId, name, kind, source, tags }
+    enum CodingKeys: String, CodingKey { case line, prescription, exerciseId, name, kind, source, tags, section }
 
-    public init(line: String, prescription: String? = nil, exerciseId: String? = nil, name: String, kind: ExerciseKind, source: String = "guess", tags: ExerciseTags? = nil) {
+    public init(line: String, prescription: String? = nil, exerciseId: String? = nil, name: String, kind: ExerciseKind,
+                source: String = "guess", tags: ExerciseTags? = nil, section: WorkoutSection? = nil) {
         self.line = line; self.prescription = prescription; self.exerciseId = exerciseId
-        self.name = name; self.kind = kind; self.source = source; self.tags = tags
+        self.name = name; self.kind = kind; self.source = source; self.tags = tags; self.section = section
     }
+
+    public var isWarmup: Bool { section == .warmup }
 
     public var isNew: Bool { exerciseId == nil }
 }
@@ -198,8 +215,10 @@ public struct WorkoutItem: Codable, Hashable, Sendable {
     public var exercise: Exercise
     /// How this line is logged, when it differs from the exercise's usual kind.
     public var kind: ExerciseKind? = nil
+    public var section: WorkoutSection? = nil
 
     public var logKind: ExerciseKind { kind ?? exercise.kind }
+    public var isWarmup: Bool { section == .warmup }
 }
 
 public struct Workout: Codable, Hashable, Identifiable, Sendable {
@@ -275,8 +294,10 @@ public struct SessionItem: Codable, Hashable, Sendable {
     public var people: [PersonSets]
     /// How this line is logged (weighted, timed...), which can differ from the exercise's usual kind.
     public var kind: ExerciseKind? = nil
+    public var section: WorkoutSection? = nil
 
     public var logKind: ExerciseKind { kind ?? exercise.kind }
+    public var isWarmup: Bool { section == .warmup }
 
     public func sets(for userId: String) -> PersonSets {
         people.first { $0.userId == userId } ?? PersonSets(userId: userId)
@@ -382,9 +403,10 @@ public struct WorkoutItemUpload: Codable, Hashable, Sendable {
     public var name: String
     public var kind: ExerciseKind
     public var tags: ExerciseTags?
+    public var section: WorkoutSection?
 
     public init(_ item: InterpretedItem) {
         line = item.line; prescription = item.prescription; exerciseId = item.exerciseId
-        name = item.name; kind = item.kind; tags = item.tags
+        name = item.name; kind = item.kind; tags = item.tags; section = item.section
     }
 }

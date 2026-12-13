@@ -7,12 +7,15 @@ struct WriteWorkoutView: View {
     var done: (String?) -> Void
 
     @Environment(AppModel.self) private var model
+    @State private var warmup = ""
     @State private var text = ""
     @State private var items: [InterpretedItem] = []
     @State private var reading = false
     @State private var step = Step.write
     @State private var error: String?
-    @FocusState private var editorFocused: Bool
+    @FocusState private var focus: Box?
+
+    enum Box { case warmup, work }
 
     enum Step { case write, review }
 
@@ -21,7 +24,7 @@ struct WriteWorkoutView: View {
             Group {
                 switch step {
                 case .write: writeStep
-                case .review: ReviewWorkoutView(text: text, items: $items, done: done)
+                case .review: ReviewWorkoutView(text: fullText, items: $items, done: done)
                 }
             }
             .toolbar {
@@ -35,51 +38,87 @@ struct WriteWorkoutView: View {
             }
             .errorAlert($error)
         }
-        .interactiveDismissDisabled(!text.isEmpty)
+        .interactiveDismissDisabled(!text.isEmpty || !warmup.isEmpty)
     }
 
     private var writeStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("One exercise per line, however you'd normally write it. Sets and reps are optional.")
-                .font(.subheadline).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("One exercise per line, however you'd normally write it. Sets and reps are optional.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+
+                box(.warmup, text: $warmup, placeholder: "Banded walks\n90/90\nBear pose tabata", minHeight: 110,
+                    id: "Warm-up text")
+                box(.work, text: $text, placeholder: "Smith squat 3x10\nRDL\nLunges\ncopenhagens 30s\nHam curl", minHeight: 220,
+                    id: "Workout text")
+
+                Button {
+                    Task { await read() }
+                } label: {
+                    HStack {
+                        if reading { ProgressView().tint(.black) }
+                        Text(reading ? "Reading…" : "Read it")
+                    }
+                }
+                .buttonStyle(GoldButtonStyle())
+                .accessibilityIdentifier("Read it")
+                .disabled(reading || (isBlank(text) && isBlank(warmup)))
+            }
+            .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("New workout")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if focus == nil { focus = .work } }
+    }
+
+    private func box(_ which: Box, text: Binding<String>, placeholder: String, minHeight: CGFloat, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                ScoreboardHeader(title: which == .warmup ? "Warm-up" : "Workout")
+                if which == .warmup { Text("optional").font(.caption).foregroundStyle(.secondary) }
+            }
             ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text("Wall squat warmup\nSmith squat 3x10\nRDL\nLunges\ncopenhagens 30s\nHam curl")
+                if text.wrappedValue.isEmpty {
+                    Text(placeholder)
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8).padding(.leading, 5)
+                        .allowsHitTesting(false)
                 }
-                TextEditor(text: $text)
-                    .focused($editorFocused)
+                TextEditor(text: text)
+                    .focused($focus, equals: which)
                     .scrollContentBackground(.hidden)
                     .autocorrectionDisabled()
-                    .accessibilityIdentifier("Workout text")
+                    .frame(minHeight: minHeight)
+                    .accessibilityIdentifier(id)
             }
             .padding(8)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-
-            Button {
-                Task { await read() }
-            } label: {
-                HStack {
-                    if reading { ProgressView().tint(.black) }
-                    Text(reading ? "Reading…" : "Read it")
-                }
-            }
-            .buttonStyle(GoldButtonStyle())
-            .accessibilityIdentifier("Read it")
-            .disabled(reading || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(focus == which ? Theme.gold.opacity(0.6) : .clear, lineWidth: 1))
         }
-        .padding()
-        .navigationTitle("New workout")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { editorFocused = true }
+    }
+
+    private func isBlank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// What's kept as the workout's text: both parts, labelled.
+    private var fullText: String {
+        isBlank(warmup) ? text : "Warm-up:\n\(warmup.trimmingCharacters(in: .whitespacesAndNewlines))\n\nWorkout:\n\(text.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    private func readBox(_ s: String) async throws -> [InterpretedItem] {
+        isBlank(s) ? [] : try await model.backend.interpret(text: s)
     }
 
     private func read() async {
         reading = true
         defer { reading = false }
         do {
-            items = try await model.backend.interpret(text: text)
+            // Both boxes are read at the same time.
+            async let warm = readBox(warmup)
+            async let work = readBox(text)
+            let warmItems = try await warm.map { item in var item = item; item.section = .warmup; return item }
+            let workItems = try await work.map { item in var item = item; item.section = .work; return item }
+            items = warmItems + workItems
             if items.isEmpty { error = "There weren't any exercises in that." } else { step = .review }
         } catch {
             self.error = model.handle(error)
@@ -104,17 +143,34 @@ struct ReviewWorkoutView: View {
 
     var body: some View {
         Form {
-            Section {
-                ForEach($items) { $item in
-                    Button { editing = item } label: { ItemRow(item: item) }
-                        .tint(.primary)
+            ForEach(WorkoutSection.allCases, id: \.self) { part in
+                let these = items.filter { ($0.section ?? .work) == part }
+                if !these.isEmpty || part == .work {
+                    Section {
+                        ForEach(these) { item in
+                            Button { editing = item } label: { ItemRow(item: item) }
+                                .tint(.primary)
+                                .swipeActions(edge: .leading) {
+                                    let other: WorkoutSection = part == .warmup ? .work : .warmup
+                                    Button { move(item, to: other) } label: {
+                                        Label("Move to \(other.label)", systemImage: other == .warmup ? "arrow.up" : "arrow.down")
+                                    }
+                                    .tint(Theme.goldDeep)
+                                }
+                        }
+                        .onDelete { offsets in
+                            let ids = Set(offsets.map { these[$0].id })
+                            items.removeAll { ids.contains($0.id) }
+                        }
+                        .onMove { from, to in reorder(part, from: from, to: to) }
+                    } header: {
+                        ScoreboardHeader(title: "\(part.label) · \(these.count)")
+                    } footer: {
+                        if part == .work {
+                            Text("Tap one to fix the name, how it's logged or which part it's in; swipe right to move it to the other part. New exercises are added to the list when the workout is saved.")
+                        }
+                    }
                 }
-                .onDelete { items.remove(atOffsets: $0) }
-                .onMove { items.move(fromOffsets: $0, toOffset: $1) }
-            } header: {
-                Text("\(items.count) exercises")
-            } footer: {
-                Text("Tap one to fix the name or how it's logged. New exercises are added to the list when the workout is saved.")
             }
 
             Section {
@@ -172,6 +228,19 @@ struct ReviewWorkoutView: View {
         }
         .onAppear { if people.isEmpty, let id = model.me?.user.id { people = [id] } }
         .errorAlert($error)
+    }
+
+    private func move(_ item: InterpretedItem, to part: WorkoutSection) {
+        guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[i].section = part
+    }
+
+    /// Reorders within one part; the other part keeps its own order.
+    private func reorder(_ part: WorkoutSection, from: IndexSet, to: Int) {
+        var these = items.filter { ($0.section ?? .work) == part }
+        these.move(fromOffsets: from, toOffset: to)
+        let others = items.filter { ($0.section ?? .work) != part }
+        items = part == .warmup ? these + others : others + these
     }
 
     private func save(start: Bool) async {
@@ -235,6 +304,12 @@ struct ExerciseEditor: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Part of the workout") {
+                    Picker("Part", selection: Binding(get: { item.section ?? .work }, set: { item.section = $0 })) {
+                        ForEach(WorkoutSection.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section("How it's logged") {
                     Picker("Kind", selection: $item.kind) {
                         ForEach(ExerciseKind.allCases, id: \.self) { k in Label(k.label, systemImage: k.systemImage).tag(k) }

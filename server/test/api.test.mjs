@@ -234,3 +234,21 @@ test("exercise tags, merging duplicates and switching a line to timed", async ()
   assert.equal(session.items[0].kind, "timed");
   assert.equal((await call(kim.token, "PATCH", `/sessions/${s.data.id}/items/0`, { kind: "sideways" })).status, 400);
 });
+
+test("warm-up and working sections", async () => {
+  const lee = await signIn("Lee");
+  const items = [
+    { line: "Goblet squat 3x10", exerciseId: null, name: "Goblet Squat", kind: "weight" },
+    { line: "90/90", exerciseId: null, name: "90/90", kind: "checkoff", section: "warmup" },
+    { line: "RDL", exerciseId: null, name: "Romanian Deadlift", kind: "weight", section: "work" },
+  ];
+  const w = await call(lee.token, "POST", "/workouts", { title: "Legs", items });
+  assert.equal(w.status, 200);
+  // Warm-up first, then the working sets in the order written.
+  assert.deepEqual(w.data.items.map((i) => [i.exercise.name, i.section]),
+    [["90/90", "warmup"], ["Goblet Squat", "work"], ["Romanian Deadlift", "work"]]);
+  const s = await call(lee.token, "POST", "/sessions", { workoutId: w.data.id });
+  assert.deepEqual(s.data.items.map((i) => i.section), ["warmup", "work", "work"]);
+  const added = await call(lee.token, "POST", `/sessions/${s.data.id}/items`, { name: "Band Walk", kind: "checkoff", section: "warmup" });
+  assert.equal(added.data.items.at(-1).section, "warmup");
+});

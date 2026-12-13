@@ -45,7 +45,8 @@ public actor DemoBackend: Backend {
             text: "Wall squat warmup\nwall mobility\nSmith Squat 3x10\nRDL 3x8\nLunges\nbox jumps\ncopenhagens 3x30s\ncable leg pulls\ncourtsey step ups\nHam curl",
             saved: true, author: jo, createdAt: "2026-09-01T16:00:00Z", updatedAt: "2026-09-01T16:00:00Z",
             items: exerciseList.enumerated().map { i, e in
-                WorkoutItem(position: i, line: e.name, prescription: [2: "3x10", 3: "3x8", 6: "3x30s"][i], exercise: e)
+                WorkoutItem(position: i, line: e.name, prescription: [2: "3x10", 3: "3x8", 6: "3x30s"][i], exercise: e,
+                            section: i < 2 ? .warmup : .work)
             })
         workoutStore[w.id] = w
         // Twelve weekly sessions for Ryan and Sam, getting a little stronger each time.
@@ -159,14 +160,16 @@ public actor DemoBackend: Backend {
         guard let w = workoutStore[id] else { throw BackendError(status: 404, message: "No such workout") }
         return w
     }
-    public func saveWorkout(title: String, text: String, saved: Bool, items: [InterpretedItem]) async throws -> Workout {
+    public func saveWorkout(title: String, text: String, saved: Bool, items written: [InterpretedItem]) async throws -> Workout {
+        let items = written.filter(\.isWarmup) + written.filter { !$0.isWarmup }
         let wi: [WorkoutItem] = items.enumerated().map { i, item in
             let ex = item.exerciseId.flatMap { id in exerciseList.first { $0.id == id } } ?? {
                 let e = Exercise(id: nextId("e"), name: item.name, kind: item.kind)
                 exerciseList.append(e)
                 return e
             }()
-            return WorkoutItem(position: i, line: item.line, prescription: item.prescription, exercise: ex)
+            return WorkoutItem(position: i, line: item.line, prescription: item.prescription, exercise: ex,
+                               kind: item.kind != ex.kind ? item.kind : nil, section: item.section ?? .work)
         }
         let w = Workout(id: nextId("w"), title: title.isEmpty ? "Workout" : title, text: text, saved: saved, author: people[meId]!,
                         createdAt: today, updatedAt: today + "T23:59:00Z", items: wi)
@@ -192,11 +195,11 @@ public actor DemoBackend: Backend {
     public func session(id: String) async throws -> Session {
         guard var s = sessionStore[id] else { throw BackendError(status: 404, message: "No such session") }
         if s.items.isEmpty, let w = workoutStore[s.workoutId ?? ""] {
-            s.items = w.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription, exercise: $0.exercise, people: []) }
+            s.items = w.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription, exercise: $0.exercise, people: [], kind: $0.kind, section: $0.section) }
         }
         s.items = s.items.map { item in
             var item = item
-            if let k = lineKinds[id]?[item.position], k != item.exercise.kind { item.kind = k } else { item.kind = nil }
+            if let k = lineKinds[id]?[item.position] { item.kind = k != item.exercise.kind ? k : nil }
             item.people = s.people.map { p in personSets(session: s, item: item, userId: p.id) }
             return item
         }
@@ -220,7 +223,7 @@ public actor DemoBackend: Backend {
         let w = try await workout(id: workoutId)
         let s = Session(id: nextId("s"), workoutId: w.id, title: w.title, date: date, createdBy: meId, createdAt: date + "T20:00:00Z",
                         finishedAt: nil, people: ids.compactMap { people[$0] },
-                        items: w.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription, exercise: $0.exercise, people: []) })
+                        items: w.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription, exercise: $0.exercise, people: [], kind: $0.kind, section: $0.section) })
         sessionStore[s.id] = s
         return try await session(id: s.id)
     }
@@ -232,11 +235,12 @@ public actor DemoBackend: Backend {
             sets.append(StoredSet(sessionId: sessionId, userId: userId, position: position, exerciseId: item.exercise.id, date: s.date, set: e))
         }
     }
-    public func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind) async throws -> Session {
+    public func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session {
         var s = try await session(id: sessionId)
         let ex = exerciseId.flatMap { id in exerciseList.first { $0.id == id } } ?? Exercise(id: nextId("e"), name: name, kind: kind)
         if !exerciseList.contains(ex) { exerciseList.append(ex) }
-        s.items.append(SessionItem(position: (s.items.map(\.position).max() ?? -1) + 1, line: ex.name, prescription: nil, exercise: ex, people: []))
+        s.items.append(SessionItem(position: (s.items.map(\.position).max() ?? -1) + 1, line: ex.name, prescription: nil, exercise: ex, people: [],
+                                   kind: kind != ex.kind ? kind : nil, section: section))
         sessionStore[sessionId] = s
         return try await session(id: sessionId)
     }

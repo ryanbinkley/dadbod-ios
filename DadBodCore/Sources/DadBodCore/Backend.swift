@@ -34,7 +34,7 @@ public protocol Backend: Sendable {
     func session(id: String) async throws -> Session
     func startSession(workoutId: String, date: String, people: [String]) async throws -> Session
     func putSets(sessionId: String, userId: String, position: Int, sets: [SetEntry]) async throws
-    func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind) async throws -> Session
+    func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session
     /// Switches how one line of a session is logged; nil goes back to the exercise's usual kind.
     func setLineKind(sessionId: String, position: Int, kind: ExerciseKind?) async throws -> Session
     func finish(sessionId: String) async throws -> Session
@@ -192,9 +192,9 @@ public final class APIClient: Backend, @unchecked Sendable {
         struct B: Encodable { var userId: String; var position: Int; var sets: [SetUpload] }
         let _: OK = try await send("PUT", "sessions/\(sessionId)/sets", body: B(userId: userId, position: position, sets: sets.map(\.upload)))
     }
-    public func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind) async throws -> Session {
-        struct B: Encodable { var exerciseId: String?; var name: String; var kind: ExerciseKind }
-        return try await send("POST", "sessions/\(sessionId)/items", body: B(exerciseId: exerciseId, name: name, kind: kind))
+    public func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session {
+        struct B: Encodable { var exerciseId: String?; var name: String; var kind: ExerciseKind; var section: WorkoutSection }
+        return try await send("POST", "sessions/\(sessionId)/items", body: B(exerciseId: exerciseId, name: name, kind: kind, section: section))
     }
     public func finish(sessionId: String) async throws -> Session { try await send("POST", "sessions/\(sessionId)/finish") }
     public func reopen(sessionId: String) async throws -> Session {

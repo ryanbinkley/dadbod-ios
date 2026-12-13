@@ -37,7 +37,12 @@ struct SessionView: View {
         ScrollView {
             VStack(spacing: 14) {
                 header(s)
-                ForEach(s.items, id: \.position) { item in
+                ForEach(s.items.filter(\.isWarmup) + s.items.filter { !$0.isWarmup }, id: \.position) { item in
+                    if item.position == firstOf(s, warmup: true) || (item.position == firstOf(s, warmup: false) && s.items.contains(where: \.isWarmup)) {
+                        ScoreboardHeader(title: item.isWarmup ? "Warm-up" : "Workout")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 6)
+                    }
                     ExerciseCard(
                         item: item,
                         personSets: item.sets(for: person),
@@ -178,6 +183,11 @@ struct SessionView: View {
         } catch { self.error = model.handle(error) }
     }
 
+    /// The first line of the warm-up or of the working sets, to put a heading above it.
+    private func firstOf(_ s: Session, warmup: Bool) -> Int? {
+        s.items.first { $0.isWarmup == warmup }?.position
+    }
+
     private func setKind(position: Int, kind: ExerciseKind) async {
         await flush()
         do { session = try await model.backend.setLineKind(sessionId: sessionId, position: position, kind: kind) }
@@ -186,7 +196,7 @@ struct SessionView: View {
 
     private func add(_ item: InterpretedItem) async {
         await flush()
-        do { session = try await model.backend.addItem(sessionId: sessionId, exerciseId: item.exerciseId, name: item.name, kind: item.kind) }
+        do { session = try await model.backend.addItem(sessionId: sessionId, exerciseId: item.exerciseId, name: item.name, kind: item.kind, section: item.section ?? .work) }
         catch { self.error = model.handle(error) }
     }
 

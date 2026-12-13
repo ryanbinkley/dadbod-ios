@@ -85,16 +85,25 @@ struct WorkoutDetailView: View {
         Form {
             if let w = workout {
                 Section {
-                    ForEach(w.items, id: \.position) { item in
-                        HStack(spacing: 12) {
-                            Image(systemName: item.logKind.systemImage).foregroundStyle(.tint).frame(width: 26)
-                            Text(item.exercise.name)
-                            Spacer()
-                            if let p = item.prescription { Text(p).foregroundStyle(.secondary) }
+                    Text(w.author.id == model.me?.user.id ? "Written by you" : "Written by \(w.author.displayName)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(WorkoutSection.allCases, id: \.self) { part in
+                    let these = w.items.filter { ($0.section ?? .work) == part }
+                    if !these.isEmpty {
+                        Section {
+                            ForEach(these, id: \.position) { item in
+                                HStack(spacing: 12) {
+                                    Image(systemName: item.logKind.systemImage).foregroundStyle(.tint).frame(width: 26)
+                                    Text(item.exercise.name)
+                                    Spacer()
+                                    if let p = item.prescription { Text(p).foregroundStyle(.secondary) }
+                                }
+                            }
+                        } header: {
+                            ScoreboardHeader(title: "\(part.label) · \(these.count)")
                         }
                     }
-                } header: {
-                    Text(w.author.id == model.me?.user.id ? "Written by you" : "Written by \(w.author.displayName)")
                 }
                 if let me = model.me {
                     Section("Who") {

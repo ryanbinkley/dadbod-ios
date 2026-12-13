@@ -163,3 +163,20 @@ final class ExerciseListTests: XCTestCase {
         XCTAssertEqual(after.items.first { $0.position == plank.position }?.logKind, .weight)
     }
 }
+
+final class SectionTests: XCTestCase {
+    func testWarmupComesFirstAndCarriesIntoTheSession() async throws {
+        let demo = DemoBackend(today: "2026-12-10", asUser: "jo")
+        let items = [
+            InterpretedItem(line: "Squat", name: "Squat", kind: .weight, section: .work),
+            InterpretedItem(line: "90/90", name: "90/90", kind: .checkoff, section: .warmup),
+        ]
+        let w = try await demo.saveWorkout(title: "T", text: "", saved: false, items: items)
+        XCTAssertEqual(w.items.map(\.exercise.name), ["90/90", "Squat"])
+        XCTAssertEqual(w.items.map(\.isWarmup), [true, false])
+        let s = try await demo.startSession(workoutId: w.id, date: "2026-12-10", people: ["u-jo"])
+        XCTAssertEqual(s.items.map(\.isWarmup), [true, false])
+        let more = try await demo.addItem(sessionId: s.id, exerciseId: nil, name: "Band Walk", kind: .checkoff, section: .warmup)
+        XCTAssertTrue(more.items.last?.isWarmup == true)
+    }
+}
