@@ -107,6 +107,7 @@ struct WorkoutDetailView: View {
                         Text(working ? "Starting…" : "Start this workout")
                     }
                     .buttonStyle(GoldButtonStyle())
+                    .accessibilityIdentifier("Start this workout")
                     .disabled(working || people.isEmpty)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)

@@ -66,6 +66,7 @@ struct WriteWorkoutView: View {
                 }
             }
             .buttonStyle(GoldButtonStyle())
+            .accessibilityIdentifier("Read it")
             .disabled(reading || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding()

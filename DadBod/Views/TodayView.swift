@@ -34,6 +34,7 @@ struct TodayView: View {
                             }
                         }
                         .buttonStyle(DarkGoldButtonStyle(height: 58))
+                        .accessibilityIdentifier("Saved workouts")
 
                         Button { model.tab = .progress } label: {
                             Label {
