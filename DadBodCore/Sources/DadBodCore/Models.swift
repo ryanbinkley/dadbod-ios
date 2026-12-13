@@ -55,7 +55,116 @@ public struct Exercise: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var kind: ExerciseKind
-    public init(id: String, name: String, kind: ExerciseKind) { self.id = id; self.name = name; self.kind = kind }
+    /// Sent with the exercise list; nil inside workouts and sessions.
+    public var tags: ExerciseTags?
+    public init(id: String, name: String, kind: ExerciseKind, tags: ExerciseTags? = nil) {
+        self.id = id; self.name = name; self.kind = kind; self.tags = tags
+    }
+}
+
+/// The four ways an exercise is filed, for sorting and filtering the exercise list.
+public enum TagGroup: String, CaseIterable, Identifiable, Sendable {
+    case bodyPart, movement, role, equipment
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .bodyPart: "Body part"
+        case .movement: "Movement"
+        case .role: "Role"
+        case .equipment: "Equipment"
+        }
+    }
+
+    /// The allowed words, as the server has them (server/src/text.ts).
+    public var values: [String] {
+        switch self {
+        case .bodyPart: ["legs", "glutes", "chest", "back", "shoulders", "arms", "core", "full_body"]
+        case .movement: ["push", "pull", "squat", "hinge", "lunge", "carry", "rotation", "other"]
+        case .role: ["warmup", "main", "accessory", "conditioning"]
+        case .equipment: ["barbell", "dumbbell", "kettlebell", "cable", "machine", "smith", "landmine", "band", "bodyweight", "other"]
+        }
+    }
+
+    public static func label(_ value: String) -> String {
+        switch value {
+        case "full_body": "Full body"
+        case "glutes": "Glutes & hips"
+        case "warmup": "Warm-up & mobility"
+        case "main": "Main lift"
+        case "conditioning": "Conditioning"
+        case "rotation": "Rotation"
+        case "smith": "Smith machine"
+        default: value.prefix(1).uppercased() + value.dropFirst()
+        }
+    }
+}
+
+public struct ExerciseTags: Codable, Hashable, Sendable {
+    public var bodyPart: String?
+    public var movement: String?
+    public var role: String?
+    public var equipment: String?
+
+    public init(bodyPart: String? = nil, movement: String? = nil, role: String? = nil, equipment: String? = nil) {
+        self.bodyPart = bodyPart; self.movement = movement; self.role = role; self.equipment = equipment
+    }
+
+    public subscript(group: TagGroup) -> String? {
+        get {
+            switch group {
+            case .bodyPart: bodyPart
+            case .movement: movement
+            case .role: role
+            case .equipment: equipment
+            }
+        }
+        set {
+            switch group {
+            case .bodyPart: bodyPart = newValue
+            case .movement: movement = newValue
+            case .role: role = newValue
+            case .equipment: equipment = newValue
+            }
+        }
+    }
+
+    /// Sends every tag, unset ones as null, so clearing a tag reaches the server.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(bodyPart, forKey: .bodyPart)
+        try c.encode(movement, forKey: .movement)
+        try c.encode(role, forKey: .role)
+        try c.encode(equipment, forKey: .equipment)
+    }
+}
+
+/// One exercise in the exercise list: its nicknames (for search) and how much it's used.
+public struct ExerciseListing: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var kind: ExerciseKind
+    public var tags: ExerciseTags
+    public var aliases: [String]
+    /// Sets logged by anyone.
+    public var uses: Int
+    /// When I last did it.
+    public var lastDone: String?
+
+    public init(id: String, name: String, kind: ExerciseKind, tags: ExerciseTags, aliases: [String] = [], uses: Int = 0, lastDone: String? = nil) {
+        self.id = id; self.name = name; self.kind = kind; self.tags = tags; self.aliases = aliases; self.uses = uses; self.lastDone = lastDone
+    }
+
+    public var exercise: Exercise { Exercise(id: id, name: name, kind: kind, tags: tags) }
+
+    /// Every word of the search appears in the name or one nickname ("bp", "hex dl").
+    public func matches(_ search: String) -> Bool {
+        let words = search.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        guard !words.isEmpty else { return true }
+        let texts = [name.lowercased()] + aliases
+        return texts.contains { t in words.allSatisfy { t.contains($0) } }
+    }
 }
 
 /// One line of a written workout, as read by the server.
@@ -69,12 +178,14 @@ public struct InterpretedItem: Codable, Hashable, Identifiable, Sendable {
     public var kind: ExerciseKind
     /// "alias" (seen before), "ai" (read by Claude) or "guess" (simple rules).
     public var source: String
+    /// For a new exercise, Claude's suggested tags.
+    public var tags: ExerciseTags?
 
-    enum CodingKeys: String, CodingKey { case line, prescription, exerciseId, name, kind, source }
+    enum CodingKeys: String, CodingKey { case line, prescription, exerciseId, name, kind, source, tags }
 
-    public init(line: String, prescription: String? = nil, exerciseId: String? = nil, name: String, kind: ExerciseKind, source: String = "guess") {
+    public init(line: String, prescription: String? = nil, exerciseId: String? = nil, name: String, kind: ExerciseKind, source: String = "guess", tags: ExerciseTags? = nil) {
         self.line = line; self.prescription = prescription; self.exerciseId = exerciseId
-        self.name = name; self.kind = kind; self.source = source
+        self.name = name; self.kind = kind; self.source = source; self.tags = tags
     }
 
     public var isNew: Bool { exerciseId == nil }
@@ -85,6 +196,10 @@ public struct WorkoutItem: Codable, Hashable, Sendable {
     public var line: String
     public var prescription: String?
     public var exercise: Exercise
+    /// How this line is logged, when it differs from the exercise's usual kind.
+    public var kind: ExerciseKind? = nil
+
+    public var logKind: ExerciseKind { kind ?? exercise.kind }
 }
 
 public struct Workout: Codable, Hashable, Identifiable, Sendable {
@@ -158,6 +273,10 @@ public struct SessionItem: Codable, Hashable, Sendable {
     public var prescription: String?
     public var exercise: Exercise
     public var people: [PersonSets]
+    /// How this line is logged (weighted, timed...), which can differ from the exercise's usual kind.
+    public var kind: ExerciseKind? = nil
+
+    public var logKind: ExerciseKind { kind ?? exercise.kind }
 
     public func sets(for userId: String) -> PersonSets {
         people.first { $0.userId == userId } ?? PersonSets(userId: userId)
@@ -262,9 +381,10 @@ public struct WorkoutItemUpload: Codable, Hashable, Sendable {
     public var exerciseId: String?
     public var name: String
     public var kind: ExerciseKind
+    public var tags: ExerciseTags?
 
     public init(_ item: InterpretedItem) {
         line = item.line; prescription = item.prescription; exerciseId = item.exerciseId
-        name = item.name; kind = item.kind
+        name = item.name; kind = item.kind; tags = item.tags
     }
 }

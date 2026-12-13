@@ -42,7 +42,8 @@ struct SessionView: View {
                         item: item,
                         personSets: item.sets(for: person),
                         finished: s.isFinished,
-                        onChange: { sets in update(position: item.position, sets: sets) }
+                        onChange: { sets in update(position: item.position, sets: sets) },
+                        onKind: { kind in Task { await setKind(position: item.position, kind: kind) } }
                     )
                 }
                 if !s.isFinished {
@@ -177,6 +178,12 @@ struct SessionView: View {
         } catch { self.error = model.handle(error) }
     }
 
+    private func setKind(position: Int, kind: ExerciseKind) async {
+        await flush()
+        do { session = try await model.backend.setLineKind(sessionId: sessionId, position: position, kind: kind) }
+        catch { self.error = model.handle(error) }
+    }
+
     private func add(_ item: InterpretedItem) async {
         await flush()
         do { session = try await model.backend.addItem(sessionId: sessionId, exerciseId: item.exerciseId, name: item.name, kind: item.kind) }
@@ -202,10 +209,11 @@ struct ExerciseCard: View {
     let personSets: PersonSets
     let finished: Bool
     var onChange: ([SetEntry]) -> Void
+    var onKind: (ExerciseKind) -> Void = { _ in }
 
     @State private var selected: Int?
 
-    private var kind: ExerciseKind { item.exercise.kind }
+    private var kind: ExerciseKind { item.logKind }
     private var sets: [SetEntry] { personSets.sets }
 
     var body: some View {
@@ -220,6 +228,17 @@ struct ExerciseCard: View {
                 if Strength.isNewBest(kind: kind, sets: sets, before: personSets) {
                     Label("New best", systemImage: "trophy.fill")
                         .font(.caption.weight(.bold)).foregroundStyle(.yellow)
+                }
+                if !finished {
+                    // Log this line another way today (a Copenhagen for time instead of weight).
+                    Menu {
+                        Picker("Log as", selection: Binding(get: { kind }, set: { onKind($0) })) {
+                            ForEach(ExerciseKind.allCases, id: \.self) { k in Label(k.label, systemImage: k.systemImage).tag(k) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Log \(item.exercise.name) as")
                 }
             }
 

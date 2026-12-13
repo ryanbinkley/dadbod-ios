@@ -16,6 +16,8 @@ public actor DemoBackend: Backend {
     private var workoutStore: [String: Workout] = [:]
     private var sessionStore: [String: Session] = [:]
     private var sets: [StoredSet] = []
+    /// Lines logged differently from their exercise's usual kind, by session and position.
+    private var lineKinds: [String: [Int: ExerciseKind]] = [:]
     private var counter = 0
     private let today: String
 
@@ -25,12 +27,19 @@ public actor DemoBackend: Backend {
         meId = "u-\(asUser)"
         for p in [ryan, jo, sam] { people[p.id] = p }
         coaching = [(jo.id, ryan.id), (jo.id, sam.id)]
-        let ex: [(String, ExerciseKind)] = [
-            ("Wall Squat Warm-Up", .checkoff), ("Wall Mobility", .checkoff), ("Smith Squat", .weight),
-            ("RDL", .weight), ("Lunge", .bodyweight), ("Box Jump", .bodyweight), ("Copenhagen Plank", .timed),
-            ("Cable Leg Pull", .weight), ("Curtsy Step-Up", .bodyweight), ("Ham Curl", .weight),
+        let ex: [(String, ExerciseKind, ExerciseTags)] = [
+            ("Wall Squat Warm-Up", .checkoff, ExerciseTags(bodyPart: "legs", movement: "squat", role: "warmup", equipment: "bodyweight")),
+            ("Wall Mobility", .checkoff, ExerciseTags(bodyPart: "full_body", movement: "other", role: "warmup", equipment: "bodyweight")),
+            ("Smith Squat", .weight, ExerciseTags(bodyPart: "legs", movement: "squat", role: "main", equipment: "smith")),
+            ("RDL", .weight, ExerciseTags(bodyPart: "legs", movement: "hinge", role: "main", equipment: "barbell")),
+            ("Lunge", .bodyweight, ExerciseTags(bodyPart: "legs", movement: "lunge", role: "accessory", equipment: "bodyweight")),
+            ("Box Jump", .bodyweight, ExerciseTags(bodyPart: "legs", movement: "other", role: "conditioning", equipment: "bodyweight")),
+            ("Copenhagen Plank", .timed, ExerciseTags(bodyPart: "core", movement: "other", role: "accessory", equipment: "bodyweight")),
+            ("Cable Leg Pull", .weight, ExerciseTags(bodyPart: "glutes", movement: "pull", role: "accessory", equipment: "cable")),
+            ("Curtsy Step-Up", .bodyweight, ExerciseTags(bodyPart: "glutes", movement: "lunge", role: "accessory", equipment: "bodyweight")),
+            ("Ham Curl", .weight, ExerciseTags(bodyPart: "legs", movement: "hinge", role: "accessory", equipment: "machine")),
         ]
-        exerciseList = ex.enumerated().map { Exercise(id: "e\($0.offset)", name: $0.element.0, kind: $0.element.1) }
+        exerciseList = ex.enumerated().map { Exercise(id: "e\($0.offset)", name: $0.element.0, kind: $0.element.1, tags: $0.element.2) }
         let w = Workout(
             id: "w-legs", title: "Leg day A",
             text: "Wall squat warmup\nwall mobility\nSmith Squat 3x10\nRDL 3x8\nLunges\nbox jumps\ncopenhagens 3x30s\ncable leg pulls\ncourtsey step ups\nHam curl",
@@ -98,6 +107,37 @@ public actor DemoBackend: Backend {
         return exerciseList[i]
     }
 
+    public func exerciseList() async throws -> [ExerciseListing] {
+        exerciseList.sorted { $0.name < $1.name }.map { e in
+            let mine = sets.filter { $0.exerciseId == e.id }
+            return ExerciseListing(id: e.id, name: e.name, kind: e.kind, tags: e.tags ?? ExerciseTags(),
+                                   aliases: [e.name.lowercased()], uses: mine.count,
+                                   lastDone: mine.filter { $0.userId == meId }.map(\.date).max())
+        }
+    }
+    public func updateTags(exerciseId: String, tags: ExerciseTags) async throws -> Exercise {
+        guard let i = exerciseList.firstIndex(where: { $0.id == exerciseId }) else { throw BackendError(status: 404, message: "No such exercise") }
+        exerciseList[i].tags = tags
+        return exerciseList[i]
+    }
+    public func mergeExercise(id: String, into: String) async throws -> Exercise {
+        guard id != into, let target = exerciseList.first(where: { $0.id == into }), exerciseList.contains(where: { $0.id == id })
+        else { throw BackendError(status: 404, message: "No such exercise") }
+        for i in sets.indices where sets[i].exerciseId == id { sets[i].exerciseId = into }
+        for (wid, w) in workoutStore {
+            workoutStore[wid]?.items = w.items.map { var item = $0; if item.exercise.id == id { item.exercise = target }; return item }
+        }
+        for (sid, s) in sessionStore {
+            sessionStore[sid]?.items = s.items.map { var item = $0; if item.exercise.id == id { item.exercise = target }; return item }
+        }
+        exerciseList.removeAll { $0.id == id }
+        return target
+    }
+    public func setLineKind(sessionId: String, position: Int, kind: ExerciseKind?) async throws -> Session {
+        lineKinds[sessionId, default: [:]][position] = kind
+        return try await session(id: sessionId)
+    }
+
     public func interpret(text: String) async throws -> [InterpretedItem] {
         try await Task.sleep(nanoseconds: 400_000_000)
         return text.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.map { line in
@@ -156,6 +196,7 @@ public actor DemoBackend: Backend {
         }
         s.items = s.items.map { item in
             var item = item
+            if let k = lineKinds[id]?[item.position], k != item.exercise.kind { item.kind = k } else { item.kind = nil }
             item.people = s.people.map { p in personSets(session: s, item: item, userId: p.id) }
             return item
         }

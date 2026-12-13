@@ -5,7 +5,9 @@ import { authenticate, inviteCode, issueToken, sha256, verifyAppleToken } from "
 import type { Env } from "./env";
 import { type Exercise, interpret } from "./interpret";
 import { dailyPoints, type SetRow, shiftDate, summarize } from "./strength";
-import { KINDS, type Kind, normalize, titleCase } from "./text";
+import { KINDS, type Kind, normalize, TAG_COLUMNS, type TagName, TAGS, tagValue, titleCase } from "./text";
+
+const kindOrNull = (v: unknown): Kind | null => ((KINDS as string[]).includes(v as string) ? (v as Kind) : null);
 
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -83,7 +85,7 @@ async function me(env: Env, userId: string) {
 // ---------- exercises and workouts ----------
 
 /** Finds an exercise by name or makes it. */
-async function exerciseFor(env: Env, userId: string, item: { exerciseId?: string | null; name?: string; kind?: string }): Promise<Exercise> {
+async function exerciseFor(env: Env, userId: string, item: { exerciseId?: string | null; name?: string; kind?: string; tags?: Record<string, unknown> }): Promise<Exercise> {
   if (item.exerciseId) {
     const ex = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(item.exerciseId).first<Exercise>();
     if (!ex) throw new HttpError(400, "Unknown exercise");
@@ -94,8 +96,9 @@ async function exerciseFor(env: Env, userId: string, item: { exerciseId?: string
   const existing = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE lower(name) = lower(?)").bind(name).first<Exercise>();
   if (existing) return existing;
   const ex: Exercise = { id: newId(), name, kind };
-  await env.DB.prepare("INSERT INTO exercises (id, name, kind, created_by, created_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(ex.id, ex.name, ex.kind, userId, now()).run();
+  const t = item.tags ?? {};
+  await env.DB.prepare("INSERT INTO exercises (id, name, kind, created_by, created_at, body_part, movement, role, equipment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(ex.id, ex.name, ex.kind, userId, now(), tagValue("bodyPart", t.bodyPart), tagValue("movement", t.movement), tagValue("role", t.role), tagValue("equipment", t.equipment)).run();
   await remember(env, ex.name, ex.id);
   return ex;
 }
@@ -108,7 +111,7 @@ async function remember(env: Env, text: string, exerciseId: string) {
     .bind(alias, exerciseId).run();
 }
 
-interface ItemIn { line?: string; prescription?: string | null; exerciseId?: string | null; name?: string; kind?: string }
+interface ItemIn { line?: string; prescription?: string | null; exerciseId?: string | null; name?: string; kind?: string; tags?: Record<string, unknown> }
 
 async function workoutJson(env: Env, id: string) {
   const w = await env.DB.prepare(
@@ -116,13 +119,15 @@ async function workoutJson(env: Env, id: string) {
   ).bind(id).first<Record<string, unknown>>();
   if (!w) throw new HttpError(404, "No such workout");
   const { results } = await env.DB.prepare(
-    "SELECT i.position, i.line, i.prescription, e.id AS exercise_id, e.name, e.kind FROM workout_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.workout_id = ? ORDER BY i.position",
+    "SELECT i.position, i.line, i.prescription, i.kind AS line_kind, e.id AS exercise_id, e.name, e.kind FROM workout_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.workout_id = ? ORDER BY i.position",
   ).bind(id).all<Record<string, unknown>>();
   return {
     id: w.id, title: w.title, text: w.text, saved: w.saved === 1,
     author: { id: w.author_id, name: w.author_name }, createdAt: w.created_at, updatedAt: w.updated_at,
     items: results.map((r) => ({
       position: r.position, line: r.line, prescription: r.prescription,
+      // kind: how this line is logged, which can differ from the exercise's usual kind.
+      kind: (r.line_kind ?? r.kind) as Kind, lineKind: (r.line_kind ?? null) as Kind | null,
       exercise: { id: r.exercise_id, name: r.name, kind: r.kind },
     })),
   };
@@ -153,8 +158,10 @@ async function saveWorkout(env: Env, userId: string, b: { title?: string; text?:
   for (const item of items) {
     const ex = await exerciseFor(env, userId, item);
     const line = typeof item.line === "string" && item.line.trim() ? item.line.trim().slice(0, 200) : ex.name;
-    await env.DB.prepare("INSERT INTO workout_items (workout_id, position, exercise_id, line, prescription) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, position++, ex.id, line, typeof item.prescription === "string" ? item.prescription.slice(0, 40) : null).run();
+    const wanted = kindOrNull(item.kind);
+    await env.DB.prepare("INSERT INTO workout_items (workout_id, position, exercise_id, line, prescription, kind) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, position++, ex.id, line, typeof item.prescription === "string" ? item.prescription.slice(0, 40) : null,
+        wanted && wanted !== ex.kind ? wanted : null).run();
     await remember(env, line, ex.id);
   }
   return workoutJson(env, id);
@@ -180,8 +187,8 @@ async function startSession(env: Env, userId: string, b: { workoutId?: string; d
   const stmts = [
     env.DB.prepare("INSERT INTO sessions (id, workout_id, title, date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(id, workoutId, title, date, userId, now()),
-    ...w.items.map((i) => env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, i.position, i.exercise.id, i.line, i.prescription)),
+    ...w.items.map((i) => env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription, kind) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, i.position, i.exercise.id, i.line, i.prescription, i.lineKind)),
     ...people.map((p) => env.DB.prepare("INSERT INTO session_people (session_id, user_id) VALUES (?, ?)").bind(id, p)),
   ];
   await env.DB.batch(stmts);
@@ -199,8 +206,8 @@ async function sessionJson(env: Env, id: string) {
     "SELECT u.id, u.name FROM session_people p JOIN users u ON u.id = p.user_id WHERE p.session_id = ? ORDER BY u.name",
   ).bind(id).all<Person>()).results;
   const items = (await env.DB.prepare(
-    "SELECT i.position, i.line, i.prescription, e.id AS exercise_id, e.name, e.kind FROM session_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.session_id = ? ORDER BY i.position",
-  ).bind(id).all<{ position: number; line: string; prescription: string | null; exercise_id: string; name: string; kind: Kind }>()).results;
+    "SELECT i.position, i.line, i.prescription, i.kind AS line_kind, e.id AS exercise_id, e.name, e.kind FROM session_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.session_id = ? ORDER BY i.position",
+  ).bind(id).all<{ position: number; line: string; prescription: string | null; line_kind: Kind | null; exercise_id: string; name: string; kind: Kind }>()).results;
   const sets = (await env.DB.prepare(
     "SELECT user_id, position, set_no, weight, reps, seconds, done FROM sets WHERE session_id = ? ORDER BY position, set_no",
   ).bind(id).all<{ user_id: string; position: number; set_no: number; weight: number | null; reps: number | null; seconds: number | null; done: number }>()).results;
@@ -240,6 +247,7 @@ async function sessionJson(env: Env, id: string) {
     createdAt: s.created_at, finishedAt: s.finished_at, people,
     items: items.map((i) => ({
       position: i.position, line: i.line, prescription: i.prescription,
+      kind: i.line_kind ?? i.kind, lineKind: i.line_kind,
       exercise: { id: i.exercise_id, name: i.name, kind: i.kind },
       people: people.map((p) => {
         const st = stats.get(`${p.id}|${i.exercise_id}`);
@@ -284,8 +292,10 @@ async function addSessionItem(env: Env, me: string, sessionId: string, b: ItemIn
   const ex = await exerciseFor(env, me, b);
   const row = await env.DB.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM session_items WHERE session_id = ?").bind(sessionId).first<{ next: number }>();
   const line = typeof b.line === "string" && b.line.trim() ? b.line.trim().slice(0, 200) : ex.name;
-  await env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription) VALUES (?, ?, ?, ?, ?)")
-    .bind(sessionId, row?.next ?? 0, ex.id, line, typeof b.prescription === "string" ? b.prescription.slice(0, 40) : null).run();
+  const wanted = kindOrNull(b.kind);
+  await env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription, kind) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(sessionId, row?.next ?? 0, ex.id, line, typeof b.prescription === "string" ? b.prescription.slice(0, 40) : null,
+      wanted && wanted !== ex.kind ? wanted : null).run();
   return sessionJson(env, sessionId);
 }
 
@@ -443,12 +453,56 @@ route("DELETE", "/people/:id", async (_r, env, p, u) => {
   return me(env, u);
 });
 
-route("GET", "/exercises", async (_r, env) => {
-  const { results } = await env.DB.prepare("SELECT id, name, kind FROM exercises ORDER BY name").all();
-  return results;
+const EXERCISE_COLUMNS = "id, name, kind, body_part, movement, role, equipment";
+const exerciseOut = (e: Record<string, unknown>) => ({
+  id: e.id, name: e.name, kind: e.kind,
+  tags: { bodyPart: e.body_part ?? null, movement: e.movement ?? null, role: e.role ?? null, equipment: e.equipment ?? null },
 });
+
+/** The shared exercise list, with nicknames (for search) and how much each is used. */
+route("GET", "/exercises", async (_r, env, _p, u) => {
+  const { results } = await env.DB.prepare(
+    `SELECT ${EXERCISE_COLUMNS},
+            (SELECT GROUP_CONCAT(alias, '|') FROM exercise_aliases a WHERE a.exercise_id = e.id) AS aliases,
+            (SELECT COUNT(*) FROM sets x WHERE x.exercise_id = e.id AND x.done = 1) AS uses,
+            (SELECT MAX(date) FROM sets x WHERE x.exercise_id = e.id AND x.user_id = ? AND x.done = 1) AS last_done
+     FROM exercises e ORDER BY name`,
+  ).bind(u).all<Record<string, unknown>>();
+  return results.map((e) => ({
+    ...exerciseOut(e),
+    aliases: typeof e.aliases === "string" ? e.aliases.split("|") : [],
+    uses: e.uses ?? 0, lastDone: e.last_done ?? null,
+  }));
+});
+route("GET", "/exercises/tags", async () => TAGS);
+
+/** Folds one exercise into another: its sets, workouts and nicknames move over, and it's deleted. */
+route("POST", "/exercises/:id/merge", async (r, env, p) => {
+  const b = await body<{ into?: string }>(r);
+  const into = str(b.into, "into", 64);
+  if (into === p[0]) throw new HttpError(400, "Pick a different exercise to merge into");
+  const from = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(p[0]).first<Exercise>();
+  const target = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(into).first<Exercise>();
+  if (!from || !target) throw new HttpError(404, "No such exercise");
+  const q = (sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args);
+  const keepKind = from.kind !== target.kind ? from.kind : null;
+  await env.DB.batch([
+    // Lines logged the old exercise's way stay that way.
+    q("UPDATE session_items SET kind = ? WHERE exercise_id = ? AND kind IS NULL AND ? IS NOT NULL", keepKind, from.id, keepKind),
+    q("UPDATE workout_items SET kind = ? WHERE exercise_id = ? AND kind IS NULL AND ? IS NOT NULL", keepKind, from.id, keepKind),
+    q("UPDATE session_items SET exercise_id = ? WHERE exercise_id = ?", target.id, from.id),
+    q("UPDATE workout_items SET exercise_id = ? WHERE exercise_id = ?", target.id, from.id),
+    q("UPDATE sets SET exercise_id = ? WHERE exercise_id = ?", target.id, from.id),
+    q("UPDATE OR IGNORE exercise_aliases SET exercise_id = ? WHERE exercise_id = ?", target.id, from.id),
+    q("INSERT INTO exercise_aliases (alias, exercise_id) VALUES (?, ?) ON CONFLICT(alias) DO UPDATE SET exercise_id = excluded.exercise_id", normalize(from.name), target.id),
+    q("DELETE FROM exercise_aliases WHERE exercise_id = ?", from.id),
+    q("DELETE FROM exercises WHERE id = ?", from.id),
+  ]);
+  return exerciseOut((await env.DB.prepare(`SELECT ${EXERCISE_COLUMNS} FROM exercises WHERE id = ?`).bind(target.id).first<Record<string, unknown>>())!);
+});
+
 route("PATCH", "/exercises/:id", async (r, env, p) => {
-  const b = await body<{ name?: string; kind?: string }>(r);
+  const b = await body<{ name?: string; kind?: string; tags?: Record<string, unknown> }>(r);
   const ex = await env.DB.prepare("SELECT id FROM exercises WHERE id = ?").bind(p[0]).first();
   if (!ex) throw new HttpError(404, "No such exercise");
   if (b.name !== undefined) {
@@ -462,7 +516,15 @@ route("PATCH", "/exercises/:id", async (r, env, p) => {
     if (!(KINDS as string[]).includes(b.kind)) throw new HttpError(400, "Unknown kind");
     await env.DB.prepare("UPDATE exercises SET kind = ? WHERE id = ?").bind(b.kind, p[0]).run();
   }
-  return env.DB.prepare("SELECT id, name, kind FROM exercises WHERE id = ?").bind(p[0]).first();
+  if (b.tags && typeof b.tags === "object") {
+    for (const name of Object.keys(TAG_COLUMNS) as TagName[]) {
+      if (!(name in b.tags)) continue;
+      const v = b.tags[name];
+      if (v !== null && tagValue(name, v) === null) throw new HttpError(400, `Unknown ${name}`);
+      await env.DB.prepare(`UPDATE exercises SET ${TAG_COLUMNS[name]} = ? WHERE id = ?`).bind(v, p[0]).run();
+    }
+  }
+  return exerciseOut((await env.DB.prepare(`SELECT ${EXERCISE_COLUMNS} FROM exercises WHERE id = ?`).bind(p[0]).first<Record<string, unknown>>())!);
 });
 
 route("POST", "/interpret", async (r, env) => {
@@ -504,6 +566,18 @@ route("POST", "/sessions", async (r, env, _p, u) => startSession(env, u, await b
 route("GET", "/sessions/:id", async (_r, env, p, u) => { await sessionAccess(env, u, p[0]); return sessionJson(env, p[0]); });
 route("PUT", "/sessions/:id/sets", async (r, env, p, u) => putSets(env, u, p[0], await body(r)));
 route("POST", "/sessions/:id/items", async (r, env, p, u) => addSessionItem(env, u, p[0], await body(r)));
+/** Switches how one line of a session is logged (weighted, timed...). null goes back to the exercise's usual kind. */
+route("PATCH", "/sessions/:id/items/:position", async (r, env, p, u) => {
+  await sessionAccess(env, u, p[0]);
+  const b = await body<{ kind?: string | null }>(r);
+  const item = await env.DB.prepare("SELECT e.kind FROM session_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.session_id = ? AND i.position = ?")
+    .bind(p[0], Number(p[1])).first<{ kind: Kind }>();
+  if (!item) throw new HttpError(404, "No such exercise in this session");
+  if (b.kind !== null && kindOrNull(b.kind) === null) throw new HttpError(400, "Unknown kind");
+  const kind = b.kind === item.kind ? null : b.kind ?? null;
+  await env.DB.prepare("UPDATE session_items SET kind = ? WHERE session_id = ? AND position = ?").bind(kind, p[0], Number(p[1])).run();
+  return sessionJson(env, p[0]);
+});
 route("POST", "/sessions/:id/finish", async (_r, env, p, u) => {
   await sessionAccess(env, u, p[0]);
   await env.DB.prepare("UPDATE sessions SET finished_at = COALESCE(finished_at, ?) WHERE id = ?").bind(now(), p[0]).run();

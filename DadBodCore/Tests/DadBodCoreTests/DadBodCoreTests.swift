@@ -128,3 +128,38 @@ final class ServerTests: XCTestCase {
         do { _ = try await client.me(); XCTFail("should be signed out") } catch let e as BackendError { XCTAssertTrue(e.isSignedOut) }
     }
 }
+
+final class ExerciseListTests: XCTestCase {
+    func testSearchMatchesNamesAndNicknames() {
+        let bench = ExerciseListing(id: "1", name: "Bench Press", kind: .weight, tags: ExerciseTags(bodyPart: "chest"), aliases: ["bench", "bp"])
+        XCTAssertTrue(bench.matches(""))
+        XCTAssertTrue(bench.matches("bench"))
+        XCTAssertTrue(bench.matches("PRESS ben"))
+        XCTAssertTrue(bench.matches("bp"))
+        XCTAssertFalse(bench.matches("squat"))
+    }
+
+    func testClearedTagsAreSentAsNull() throws {
+        let json = try JSONEncoder().encode(ExerciseTags(bodyPart: "legs"))
+        let obj = try JSONSerialization.jsonObject(with: json) as! [String: Any]
+        XCTAssertEqual(obj["bodyPart"] as? String, "legs")
+        XCTAssertTrue(obj["role"] is NSNull)
+        XCTAssertEqual(Set(obj.keys), ["bodyPart", "movement", "role", "equipment"])
+    }
+
+    func testDemoMergeAndLineKind() async throws {
+        let demo = DemoBackend(today: "2026-12-10", asUser: "jo")
+        var list = try await demo.exerciseList()
+        let lunge = try XCTUnwrap(list.first { $0.name == "Lunge" })
+        let step = try XCTUnwrap(list.first { $0.name == "Curtsy Step-Up" })
+        _ = try await demo.mergeExercise(id: step.id, into: lunge.id)
+        list = try await demo.exerciseList()
+        XCTAssertFalse(list.contains { $0.id == step.id })
+
+        let s = try await demo.startSession(workoutId: "w-legs", date: "2026-12-10", people: ["u-ryan"])
+        let plank = try XCTUnwrap(s.items.first { $0.exercise.name == "Copenhagen Plank" })
+        XCTAssertEqual(plank.logKind, .timed)
+        let after = try await demo.setLineKind(sessionId: s.id, position: plank.position, kind: .weight)
+        XCTAssertEqual(after.items.first { $0.position == plank.position }?.logKind, .weight)
+    }
+}

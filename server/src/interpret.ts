@@ -11,9 +11,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod/v4";
 import type { Env } from "./env";
-import { guessKind, KINDS, type Kind, normalize, splitLines, titleCase } from "./text";
+import { guessKind, KINDS, type Kind, normalize, splitLines, TAGS, tagValue, titleCase } from "./text";
 
 export interface Exercise { id: string; name: string; kind: Kind }
+
+/** Tags Claude suggests for a new exercise. Existing exercises keep their own. */
+export interface Tags { bodyPart: string | null; movement: string | null; role: string | null; equipment: string | null }
 
 export interface InterpretedItem {
   line: string;
@@ -24,6 +27,8 @@ export interface InterpretedItem {
   kind: Kind;
   /** alias: seen before. ai: read by Claude. guess: simple rules. */
   source: "alias" | "ai" | "guess";
+  /** For a new exercise, Claude's suggested tags. */
+  tags?: Tags;
 }
 
 const MODEL = "claude-opus-5-5";
@@ -41,6 +46,12 @@ For each line:
   timed: logged in seconds (planks, Copenhagen planks, wall sits, holds, carries for time).
   checkoff: warm-ups, mobility, stretching and activation work that is just done, not measured.
   If matched, use the listed exercise's kind.
+- For a new exercise (match_id null), also tag it, using exactly one word from each list:
+  body_part: ${TAGS.bodyPart.join(", ")} (the main area worked)
+  movement: ${TAGS.movement.join(", ")} (push: presses, push-ups, triceps; pull: rows, pulldowns, curls, face pulls; other: anything that fits none)
+  role: ${TAGS.role.join(", ")} (main: the big compound lifts; warmup: activation and mobility; conditioning: jumps, carries, ropes, tabatas)
+  equipment: ${TAGS.equipment.join(", ")} (other: med ball, Bosu, TRX, ropes, sliders and anything else)
+  For a matched exercise these can be anything; they are ignored.
 - skip: true only for lines that are not exercises at all (headings like "Superset A", notes like "rest 90s between"). Otherwise false.
 
 Return one entry per line, with the same index.`;
@@ -52,6 +63,10 @@ const Output = z.object({
       match_id: z.string().nullable(),
       name: z.string(),
       kind: z.enum(["weight", "bodyweight", "timed", "checkoff"]),
+      body_part: z.enum(TAGS.bodyPart),
+      movement: z.enum(TAGS.movement),
+      role: z.enum(TAGS.role),
+      equipment: z.enum(TAGS.equipment),
       skip: z.boolean(),
     }),
   ),
@@ -102,6 +117,12 @@ export async function interpret(env: Env, text: string): Promise<InterpretedItem
           // An existing exercise keeps its kind: it belongs to the exercise, not the line.
           kind: ex ? ex.kind : KINDS.includes(a.kind) ? a.kind : guessKind(a.name),
           source: "ai",
+          ...(ex ? {} : {
+            tags: {
+              bodyPart: tagValue("bodyPart", a.body_part), movement: tagValue("movement", a.movement),
+              role: tagValue("role", a.role), equipment: tagValue("equipment", a.equipment),
+            },
+          }),
         };
       }
     } catch (err) {

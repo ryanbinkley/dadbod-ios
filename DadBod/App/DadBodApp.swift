@@ -24,6 +24,7 @@ enum Route: Hashable {
     case session(String)
     case workout(String)
     case exercise(userId: String, exerciseId: String, name: String)
+    case exercises
 }
 
 struct RootView: View {
@@ -76,6 +77,7 @@ extension View {
             case .session(let id): SessionView(sessionId: id)
             case .workout(let id): WorkoutDetailView(workoutId: id)
             case let .exercise(userId, exerciseId, name): ExerciseProgressView(userId: userId, exerciseId: exerciseId, name: name)
+            case .exercises: ExercisesView()
             }
         }
     }

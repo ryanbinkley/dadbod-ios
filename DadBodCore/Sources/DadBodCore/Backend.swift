@@ -18,6 +18,11 @@ public protocol Backend: Sendable {
 
     func exercises() async throws -> [Exercise]
     func updateExercise(id: String, name: String?, kind: ExerciseKind?) async throws -> Exercise
+    /// The exercise list with tags, nicknames and use counts.
+    func exerciseList() async throws -> [ExerciseListing]
+    func updateTags(exerciseId: String, tags: ExerciseTags) async throws -> Exercise
+    /// Folds one exercise into another: its sets and workouts move over, and it's deleted.
+    func mergeExercise(id: String, into: String) async throws -> Exercise
     func interpret(text: String) async throws -> [InterpretedItem]
 
     func workouts() async throws -> [WorkoutSummary]
@@ -30,6 +35,8 @@ public protocol Backend: Sendable {
     func startSession(workoutId: String, date: String, people: [String]) async throws -> Session
     func putSets(sessionId: String, userId: String, position: Int, sets: [SetEntry]) async throws
     func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind) async throws -> Session
+    /// Switches how one line of a session is logged; nil goes back to the exercise's usual kind.
+    func setLineKind(sessionId: String, position: Int, kind: ExerciseKind?) async throws -> Session
     func finish(sessionId: String) async throws -> Session
     func reopen(sessionId: String) async throws -> Session
     func changeDate(sessionId: String, date: String) async throws -> Session
@@ -136,6 +143,26 @@ public final class APIClient: Backend, @unchecked Sendable {
     public func updateExercise(id: String, name: String?, kind: ExerciseKind?) async throws -> Exercise {
         struct B: Encodable { var name: String?; var kind: ExerciseKind? }
         return try await send("PATCH", "exercises/\(id)", body: B(name: name, kind: kind))
+    }
+    public func exerciseList() async throws -> [ExerciseListing] { try await send("GET", "exercises") }
+    public func updateTags(exerciseId: String, tags: ExerciseTags) async throws -> Exercise {
+        struct B: Encodable { var tags: ExerciseTags }
+        return try await send("PATCH", "exercises/\(exerciseId)", body: B(tags: tags))
+    }
+    public func mergeExercise(id: String, into: String) async throws -> Exercise {
+        struct B: Encodable { var into: String }
+        return try await send("POST", "exercises/\(id)/merge", body: B(into: into))
+    }
+    public func setLineKind(sessionId: String, position: Int, kind: ExerciseKind?) async throws -> Session {
+        struct B: Encodable {
+            var kind: ExerciseKind?
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(kind, forKey: .kind) // null on purpose: back to the usual kind
+            }
+            enum CodingKeys: String, CodingKey { case kind }
+        }
+        return try await send("PATCH", "sessions/\(sessionId)/items/\(position)", body: B(kind: kind))
     }
     public func interpret(text: String) async throws -> [InterpretedItem] {
         struct B: Encodable { var text: String }

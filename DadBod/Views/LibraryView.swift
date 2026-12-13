@@ -13,6 +13,19 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Section {
+                    NavigationLink(value: Route.exercises) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Exercise list").font(.headline)
+                                Text("Search, sort by body part or movement, fix and merge").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "books.vertical.fill").foregroundStyle(Theme.gold)
+                        }
+                    }
+                    .accessibilityIdentifier("Exercise list")
+                }
                 if loaded && workouts.isEmpty {
                     Text("Workouts you save show up here, ready to start again. Write one and turn on “Save to Workouts”.")
                         .foregroundStyle(.secondary)
@@ -74,7 +87,7 @@ struct WorkoutDetailView: View {
                 Section {
                     ForEach(w.items, id: \.position) { item in
                         HStack(spacing: 12) {
-                            Image(systemName: item.exercise.kind.systemImage).foregroundStyle(.tint).frame(width: 26)
+                            Image(systemName: item.logKind.systemImage).foregroundStyle(.tint).frame(width: 26)
                             Text(item.exercise.name)
                             Spacer()
                             if let p = item.prescription { Text(p).foregroundStyle(.secondary) }

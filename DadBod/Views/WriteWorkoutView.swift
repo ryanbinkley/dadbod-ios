@@ -241,9 +241,8 @@ struct ExerciseEditor: View {
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
-                    .disabled(!item.isNew)
                     if !item.isNew {
-                        Text("This is an existing exercise; its kind is shared by every workout. Choose “New exercise” below to log it differently.")
+                        Text("Changes how this line is logged in this workout. The exercise's usual kind is changed in the Exercise list.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

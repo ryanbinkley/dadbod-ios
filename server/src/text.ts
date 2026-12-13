@@ -3,6 +3,21 @@
 export type Kind = "weight" | "bodyweight" | "timed" | "checkoff";
 export const KINDS: Kind[] = ["weight", "bodyweight", "timed", "checkoff"];
 
+/** The fixed words each exercise tag can take, for sorting and filtering the exercise list. */
+export const TAGS = {
+  bodyPart: ["legs", "glutes", "chest", "back", "shoulders", "arms", "core", "full_body"],
+  movement: ["push", "pull", "squat", "hinge", "lunge", "carry", "rotation", "other"],
+  role: ["warmup", "main", "accessory", "conditioning"],
+  equipment: ["barbell", "dumbbell", "kettlebell", "cable", "machine", "smith", "landmine", "band", "bodyweight", "other"],
+} as const;
+export type TagName = keyof typeof TAGS;
+export const TAG_COLUMNS: Record<TagName, string> = { bodyPart: "body_part", movement: "movement", role: "role", equipment: "equipment" };
+
+/** A tag value if it's one of the allowed words, else null. */
+export function tagValue(name: TagName, v: unknown): string | null {
+  return typeof v === "string" && (TAGS[name] as readonly string[]).includes(v) ? v : null;
+}
+
 export interface Line {
   /** The line as written, trimmed. */
   text: string;

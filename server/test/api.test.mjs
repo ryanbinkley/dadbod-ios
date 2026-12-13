@@ -195,3 +195,42 @@ test("imported history is taken over with a claim code", async () => {
   assert.equal(press.maxWeight, 100);
   assert.equal((await call(pat.token, "POST", "/invites/accept", { code: "PATPAT" })).status, 404, "claim codes work once");
 });
+
+test("exercise tags, merging duplicates and switching a line to timed", async () => {
+  const kim = await signIn("Kim");
+  const items = [
+    { line: "Copenhagens", exerciseId: null, name: "Copenhagen Hold", kind: "weight", tags: { bodyPart: "core", movement: "other", role: "accessory", equipment: "bodyweight" } },
+    { line: "Copenhagen plank 30s", exerciseId: null, name: "Copenhagen Plank", kind: "timed" },
+  ];
+  const w = await call(kim.token, "POST", "/workouts", { title: "Core", items });
+  assert.equal(w.status, 200);
+  const [hold, plank] = w.data.items.map((i) => i.exercise);
+
+  // New exercises keep the tags they were given; bad tag values are refused.
+  let list = (await call(kim.token, "GET", "/exercises")).data;
+  assert.deepEqual(list.find((e) => e.id === hold.id).tags, { bodyPart: "core", movement: "other", role: "accessory", equipment: "bodyweight" });
+  assert.equal((await call(kim.token, "PATCH", `/exercises/${plank.id}`, { tags: { bodyPart: "elbows" } })).status, 400);
+  const tagged = await call(kim.token, "PATCH", `/exercises/${plank.id}`, { tags: { bodyPart: "core", role: null } });
+  assert.equal(tagged.data.tags.bodyPart, "core");
+
+  // Log the plank for time, then fold it into the hold.
+  const s = await call(kim.token, "POST", "/sessions", { workoutId: w.data.id, date: "2026-12-12" });
+  await call(kim.token, "PUT", `/sessions/${s.data.id}/sets`, { userId: kim.user.id, position: 1, sets: [{ seconds: 30 }] });
+  const merged = await call(kim.token, "POST", `/exercises/${plank.id}/merge`, { into: hold.id });
+  assert.equal(merged.status, 200);
+  list = (await call(kim.token, "GET", "/exercises")).data;
+  assert.ok(!list.some((e) => e.id === plank.id), "the duplicate is gone");
+  assert.ok(list.find((e) => e.id === hold.id).aliases.includes("copenhagen plank"), "its name still finds the exercise");
+
+  // The plank line is now the hold, still logged for time; it can be switched to weighted and back.
+  let session = (await call(kim.token, "GET", `/sessions/${s.data.id}`)).data;
+  assert.equal(session.items[1].exercise.id, hold.id);
+  assert.equal(session.items[1].kind, "timed");
+  assert.equal(session.items[1].people[0].sets[0].seconds, 30);
+  session = (await call(kim.token, "PATCH", `/sessions/${s.data.id}/items/1`, { kind: "weight" })).data;
+  assert.equal(session.items[1].kind, "weight");
+  assert.equal(session.items[1].lineKind, null);
+  session = (await call(kim.token, "PATCH", `/sessions/${s.data.id}/items/0`, { kind: "timed" })).data;
+  assert.equal(session.items[0].kind, "timed");
+  assert.equal((await call(kim.token, "PATCH", `/sessions/${s.data.id}/items/0`, { kind: "sideways" })).status, 400);
+});
