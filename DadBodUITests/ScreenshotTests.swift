@@ -96,7 +96,15 @@ final class ScreenshotTests: XCTestCase {
 
     override func tearDown() {
         // Keep a picture of the screen when a step fails, so CI shows what went wrong.
-        if let run = testRun, run.failureCount > 0 { snap("zz-failed") }
+        if let run = testRun, run.failureCount > 0 {
+            snap("zz-failed")
+            // CI's log keeps lines starting with DBG: list what's on screen.
+            let app = XCUIApplication()
+            for b in app.buttons.allElementsBoundByIndex.prefix(60) {
+                print("DBG button id=\(b.identifier) label=\(b.label) hittable=\(b.isHittable) enabled=\(b.isEnabled)")
+            }
+            for t in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("DBG text \(t.label)") }
+        }
     }
 
     /// Taps the first on-screen button with this label, waiting up to 3 seconds for one.

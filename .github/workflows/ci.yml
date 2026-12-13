@@ -92,7 +92,7 @@ jobs:
             -project DadBod.xcodeproj -scheme DadBod \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath build/Tests.xcresult \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log | grep -E "error:|warning: .*DadBod|Test Case|TEST|BUILD" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log | grep -E "error:|warning: .*DadBod|Test Case|TEST|BUILD|DBG" || true
           grep -q "TEST SUCCEEDED" build/xcodebuild.log
       - name: Build with the newest Xcode (as TestFlight does)
         # Not needed when shipping: the archive below builds with the newest Xcode anyway.
