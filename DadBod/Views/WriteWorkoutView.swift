@@ -64,10 +64,8 @@ struct WriteWorkoutView: View {
                     if reading { ProgressView().tint(.black) }
                     Text(reading ? "Reading…" : "Read it")
                 }
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 48)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(GoldButtonStyle())
             .disabled(reading || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding()
@@ -155,9 +153,8 @@ struct ReviewWorkoutView: View {
                 Task { await save(start: true) }
             } label: {
                 Text(working ? "Starting…" : "Start workout")
-                    .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(GoldButtonStyle())
             .disabled(working || items.isEmpty || people.isEmpty)
             .accessibilityIdentifier("Start workout")
             .padding(.horizontal).padding(.vertical, 8)

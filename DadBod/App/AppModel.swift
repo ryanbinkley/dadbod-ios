@@ -16,6 +16,8 @@ final class AppModel {
     var me: Me?
     /// Bumped after a workout is saved or finished, so lists reload.
     var changes = 0
+    /// The selected tab, so the home screen's buttons can jump to another one.
+    var tab: AppTab = .home
 
     init() {
         let args = ProcessInfo.processInfo.arguments

@@ -123,7 +123,7 @@ struct InviteSheet: View {
                 Text("They enter it under People › I have a code. It works once, for 7 days.")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 ShareLink(item: message) { Label("Send the code", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GoldButtonStyle())
                 Spacer()
             }
             .padding(24)

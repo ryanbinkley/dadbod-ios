@@ -5,6 +5,8 @@ import SwiftUI
 struct DadBodApp: App {
     @State private var model = AppModel()
 
+    init() { Theme.applyBarAppearance() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -14,6 +16,8 @@ struct DadBodApp: App {
         }
     }
 }
+
+enum AppTab: Hashable { case home, workouts, progress, people }
 
 /// Places a screen can open, shared by every tab's navigation stack.
 enum Route: Hashable {
@@ -32,21 +36,34 @@ struct RootView: View {
         case .signedOut:
             SignInView()
         case .signedIn:
-            // Solid tab bar: long workouts scroll under it, and see-through text clashed.
-            TabView {
-                TodayView()
-                    .tabItem { Label("Today", systemImage: "figure.strengthtraining.traditional") }
-                    .toolbarBackground(.visible, for: .tabBar)
-                LibraryView()
-                    .tabItem { Label("Workouts", systemImage: "list.bullet.rectangle") }
-                    .toolbarBackground(.visible, for: .tabBar)
-                ProgressTab()
-                    .tabItem { Label("Progress", systemImage: "chart.line.uptrend.xyaxis") }
-                    .toolbarBackground(.visible, for: .tabBar)
-                PeopleView()
-                    .tabItem { Label("People", systemImage: "person.2.fill") }
-                    .toolbarBackground(.visible, for: .tabBar)
-            }
+            MainTabs()
+        }
+    }
+}
+
+struct MainTabs: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        // Solid tab bar: long workouts scroll under it, and see-through text clashed.
+        TabView(selection: $model.tab) {
+            TodayView()
+                .tag(AppTab.home)
+                .tabItem { Label("Home", systemImage: "trophy.fill") }
+                .toolbarBackground(.visible, for: .tabBar)
+            LibraryView()
+                .tag(AppTab.workouts)
+                .tabItem { Label("Workouts", systemImage: "list.bullet.rectangle") }
+                .toolbarBackground(.visible, for: .tabBar)
+            ProgressTab()
+                .tag(AppTab.progress)
+                .tabItem { Label("Progress", systemImage: "chart.line.uptrend.xyaxis") }
+                .toolbarBackground(.visible, for: .tabBar)
+            PeopleView()
+                .tag(AppTab.people)
+                .tabItem { Label("People", systemImage: "person.2.fill") }
+                .toolbarBackground(.visible, for: .tabBar)
         }
     }
 }

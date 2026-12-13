@@ -108,15 +108,15 @@ struct SessionView: View {
     @ViewBuilder
     private func footer(_ s: Session) -> some View {
         if s.isFinished {
-            Label("Finished", systemImage: "checkmark.seal.fill")
-                .font(.headline).foregroundStyle(.green).padding(.top, 8)
+            Label("Finished. Champion.", systemImage: "trophy.fill")
+                .font(.poster(20)).textCase(.uppercase).foregroundStyle(Theme.gold).padding(.top, 8)
         } else {
             Button {
                 Task { await finish() }
             } label: {
-                Text("Finish workout").font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+                Text("Finish workout")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(GoldButtonStyle())
             .padding(.top, 8)
             .accessibilityIdentifier("Finish workout")
         }

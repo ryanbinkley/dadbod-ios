@@ -1,7 +1,7 @@
 import DadBodCore
 import SwiftUI
 
-/// Home: write a workout, carry on with one in progress, and recent workouts.
+/// Home: the championship poster, the big buttons, then workouts in progress and recent results.
 struct TodayView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
@@ -16,44 +16,47 @@ struct TodayView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    Button {
-                        writing = true
-                    } label: {
-                        Label("Write a workout", systemImage: "square.and.pencil")
-                            .font(.title3.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .accessibilityIdentifier("Write a workout")
-                }
+            ScrollView {
+                VStack(spacing: 0) {
+                    poster
+                    VStack(spacing: 12) {
+                        Button { writing = true } label: {
+                            Label("Start workout", systemImage: "dumbbell.fill").font(.poster(24))
+                        }
+                        .buttonStyle(GoldButtonStyle(height: 62))
+                        .accessibilityIdentifier("Home start")
 
-                if let me, me.isTrainer {
-                    Section {
-                        PersonChips(me: me, selection: Binding(get: { person }, set: { personId = $0 }))
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
+                        Button { model.tab = .workouts } label: {
+                            Label {
+                                Text("Saved workouts")
+                            } icon: {
+                                Image(systemName: "list.bullet.rectangle").foregroundStyle(Theme.gold)
+                            }
+                        }
+                        .buttonStyle(DarkGoldButtonStyle(height: 58))
 
-                let open = sessions.filter { $0.finishedAt == nil }
-                if !open.isEmpty {
-                    Section("In progress") {
-                        ForEach(open) { s in row(s) }
+                        Button { model.tab = .progress } label: {
+                            Label {
+                                Text("Progress")
+                            } icon: {
+                                Image(systemName: "chart.line.uptrend.xyaxis").foregroundStyle(Theme.gold)
+                            }
+                        }
+                        .buttonStyle(DarkGoldButtonStyle(height: 58))
                     }
-                }
-                Section("Recent") {
-                    let done = sessions.filter { $0.finishedAt != nil }
-                    if done.isEmpty && !loading {
-                        Text("Finished workouts show up here.").foregroundStyle(.secondary)
-                    }
-                    ForEach(done) { s in row(s) }
+                    .padding(.horizontal, 20)
+                    // Tuck the buttons up into the poster's fade, as on the original.
+                    .padding(.top, -34)
+
+                    history
+                        .padding(.horizontal, 20)
+                        .padding(.top, 28)
+                        .padding(.bottom, 24)
                 }
             }
-            .navigationTitle(greeting)
+            .background(Color.black)
+            .ignoresSafeArea(edges: .top)
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
             .task(id: "\(person)|\(model.changes)") { await load() }
             .dadbodDestinations()
@@ -67,26 +70,82 @@ struct TodayView: View {
         }
     }
 
-    private var greeting: String {
-        guard let name = me?.user.name, !name.isEmpty else { return "DadBod" }
-        return "Hi, \(name.split(separator: " ").first.map(String.init) ?? name)"
+    /// The DadBod World Championships poster, fading into black where the buttons sit.
+    private var poster: some View {
+        Image("Poster")
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 90)
+            }
+            .overlay(alignment: .topLeading) {
+                Text(greeting)
+                    .font(.poster(15, weight: .heavy))
+                    .textCase(.uppercase)
+                    .kerning(1.2)
+                    .foregroundStyle(Theme.gold)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(.leading, 16)
+                    .padding(.top, 58)
+                    .opacity(greeting.isEmpty ? 0 : 1)
+            }
+            .accessibilityLabel("DadBod World Championships")
     }
 
-    private func row(_ s: SessionSummary) -> some View {
-        NavigationLink(value: Route.session(s.id)) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(s.title).font(.headline)
-                    Spacer()
-                    Text(Day.friendly(s.date)).font(.subheadline).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    Text("\(s.exercises) exercises · \(s.sets) sets")
-                    if let people = s.people, people.contains(",") { Text("· \(people)") }
-                }
-                .font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let me, me.isTrainer {
+                PersonChips(me: me, selection: Binding(get: { person }, set: { personId = $0 }))
             }
+
+            let open = sessions.filter { $0.finishedAt == nil }
+            if !open.isEmpty {
+                ScoreboardHeader(title: "In progress").padding(.top, 8)
+                ForEach(open) { s in row(s, live: true) }
+            }
+
+            ScoreboardHeader(title: "Recent results").padding(.top, 8)
+            let done = sessions.filter { $0.finishedAt != nil }
+            if done.isEmpty && !loading {
+                Text("Finished workouts show up here.").foregroundStyle(.secondary)
+            }
+            ForEach(done) { s in row(s, live: false) }
         }
+    }
+
+    private var greeting: String {
+        guard let name = me?.user.name, !name.isEmpty else { return "" }
+        return "Welcome back, \(name.split(separator: " ").first.map(String.init) ?? name)"
+    }
+
+    private func row(_ s: SessionSummary, live: Bool) -> some View {
+        NavigationLink(value: Route.session(s.id)) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(s.title).font(.headline).foregroundStyle(.white).multilineTextAlignment(.leading)
+                    HStack(spacing: 6) {
+                        Text("\(s.exercises) exercises · \(s.sets) sets")
+                        if let people = s.people, people.contains(",") { Text("· \(people)") }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(Day.friendly(s.date))
+                    .font(.poster(15, weight: .heavy))
+                    .foregroundStyle(live ? .black : Theme.gold)
+                    .padding(.horizontal, live ? 8 : 0).padding(.vertical, live ? 3 : 0)
+                    .background(live ? AnyShapeStyle(Theme.goldGradient) : AnyShapeStyle(.clear), in: Capsule())
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.gold.opacity(live ? 0.6 : 0.18), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func load() async {

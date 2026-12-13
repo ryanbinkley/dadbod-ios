@@ -29,7 +29,7 @@ final class ScreenshotTests: XCTestCase {
         app.launchArguments = ["-demo", "-today", "2026-12-10"]
         app.launch()
 
-        let write = app.buttons["Write a workout"]
+        let write = app.buttons["Home start"]
         XCTAssertTrue(write.waitForExistence(timeout: 15))
         sleep(1)
         snap("01-today")

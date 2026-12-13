@@ -8,24 +8,18 @@ struct SignInView: View {
     @State private var working = false
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 18) {
             Spacer()
-            Image(systemName: "dumbbell.fill")
-                .font(.system(size: 64))
-                .foregroundStyle(.tint)
-            Text("DadBod")
-                .font(.system(size: 44, weight: .heavy))
             Text("Write the workout in plain English.\nLog it in a few taps. Watch the numbers go up.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Spacer()
+                .foregroundStyle(.white.opacity(0.85))
             if !model.hasServer {
                 Text("DadBod's server isn't set up in this build yet (DADBOD_SERVER_HOST in Config/DadBod.xcconfig).")
                     .font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
             }
             if working {
-                ProgressView()
+                ProgressView().tint(Theme.gold).frame(height: 52)
             } else {
                 SignInWithAppleButton(.signIn) { request in
                     request.requestedScopes = [.fullName]
@@ -41,6 +35,19 @@ struct SignInView: View {
             }
         }
         .padding(28)
+        .background(alignment: .top) {
+            // The championship poster fills the top; the sign-in button sits on the black below.
+            ZStack(alignment: .top) {
+                Color.black
+                Image("Poster")
+                    .resizable()
+                    .scaledToFit()
+                    .overlay(alignment: .bottom) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 140)
+                    }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     private func handle(_ result: Result<ASAuthorization, Error>) {

@@ -104,9 +104,9 @@ struct WorkoutDetailView: View {
                     Button {
                         Task { await start() }
                     } label: {
-                        Text(working ? "Starting…" : "Start this workout").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        Text(working ? "Starting…" : "Start this workout")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GoldButtonStyle())
                     .disabled(working || people.isEmpty)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
