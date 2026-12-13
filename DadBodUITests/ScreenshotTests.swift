@@ -42,9 +42,10 @@ final class ScreenshotTests: XCTestCase {
         dismissKeyboardTip(app)
         editor.typeText("Wall squat warmup\nSmith Squat 3x10\nRDL\ncopenhagens\nHip thrust")
         snap("02-write")
-        app.buttons["Read it"].tap()
+        tapVisible("Read it", in: app)
 
-        let start = app.buttons["Start workout"]
+        // The gold button style can show up twice to the test; tap the one on screen.
+        let start = app.buttons.matching(identifier: "Start workout").firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         sleep(1)
         snap("03-check-it")
@@ -53,7 +54,7 @@ final class ScreenshotTests: XCTestCase {
         tapRow("Me", in: app)
         tapRow("Ryan", in: app)
         tapRow("Sam", in: app)
-        start.tap()
+        tapVisible("Start workout", in: app)
 
         let addSquat = app.buttons["Add set Smith Squat"]
         XCTAssertTrue(addSquat.waitForExistence(timeout: 10))
@@ -88,6 +89,13 @@ final class ScreenshotTests: XCTestCase {
         app.tabBars.buttons["Workouts"].tap()
         sleep(1)
         snap("09-workouts")
+
+        // The exercise list, grouped by body part.
+        tapVisible("Exercise list", in: app)
+        XCTAssertTrue(app.navigationBars["Exercises"].waitForExistence(timeout: 5))
+        sleep(1)
+        snap("11-exercises")
+        app.navigationBars["Exercises"].buttons.element(boundBy: 0).tap()
 
         app.tabBars.buttons["People"].tap()
         sleep(1)
