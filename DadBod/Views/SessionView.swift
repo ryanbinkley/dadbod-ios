@@ -56,21 +56,8 @@ struct SessionView: View {
         ScrollView {
             VStack(spacing: 14) {
                 header(s)
-                ForEach(s.items.filter(\.isWarmup) + s.items.filter { !$0.isWarmup }, id: \.position) { item in
-                    if item.position == firstOf(s, warmup: true) || (item.position == firstOf(s, warmup: false) && s.items.contains(where: \.isWarmup)) {
-                        ScoreboardHeader(title: item.isWarmup ? "Warm-up" : "Workout")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 6)
-                    }
-                    ExerciseCard(
-                        item: item,
-                        personSets: item.sets(for: person),
-                        finished: s.isFinished,
-                        onChange: { sets in update(position: item.position, sets: sets) },
-                        onKind: { kind in Task { await setKind(position: item.position, kind: kind) } },
-                        onComplete: { scrollToNext(after: item.position, in: s, proxy: proxy) }
-                    )
-                    .id(item.position)
+                ForEach(ordered(s), id: \.position) { (item: SessionItem) in
+                    row(item, in: s, proxy: proxy)
                 }
                 if !s.isFinished {
                     Button { addingExercise = true } label: {
@@ -85,22 +72,7 @@ struct SessionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { hideKeyboard() }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button { Task { await repeatWorkout() } } label: { Label("Repeat this workout", systemImage: "arrow.clockwise") }
-                    Button { editingDate = true } label: { Label("Change date", systemImage: "calendar") }
-                    if s.isFinished {
-                        Button { Task { await reopen() } } label: { Label("Keep logging", systemImage: "pencil") }
-                    }
-                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete workout", systemImage: "trash") }
-                } label: { Image(systemName: "ellipsis.circle") }
-            }
-        }
+        .toolbar { toolbar(s) }
         .sheet(isPresented: $addingExercise) {
             AddExerciseSheet { item in
                 addingExercise = false
@@ -118,6 +90,58 @@ struct SessionView: View {
         .confirmationDialog("Delete this workout and everyone's sets in it?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await delete() } }
         }
+    }
+
+    @ToolbarContentBuilder
+    private func toolbar(_ s: Session) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Done") { hideKeyboard() }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Button { Task { await repeatWorkout() } } label: { Label("Repeat this workout", systemImage: "arrow.clockwise") }
+                Button { editingDate = true } label: { Label("Change date", systemImage: "calendar") }
+                if s.isFinished {
+                    Button { Task { await reopen() } } label: { Label("Keep logging", systemImage: "pencil") }
+                }
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete workout", systemImage: "trash") }
+            } label: { Image(systemName: "ellipsis.circle") }
+        }
+    }
+
+    /// Warm-up first, then the working sets.
+    private func ordered(_ s: Session) -> [SessionItem] {
+        s.items.filter(\.isWarmup) + s.items.filter { !$0.isWarmup }
+    }
+
+    /// A heading above the first warm-up line, and above the first working line when there's a warm-up.
+    private func startsSection(_ item: SessionItem, in s: Session) -> Bool {
+        if item.isWarmup { return item.position == firstOf(s, warmup: true) }
+        return item.position == firstOf(s, warmup: false) && s.items.contains(where: \.isWarmup)
+    }
+
+    @ViewBuilder
+    private func row(_ item: SessionItem, in s: Session, proxy: ScrollViewProxy) -> some View {
+        if startsSection(item, in: s) {
+            ScoreboardHeader(title: item.isWarmup ? "Warm-up" : "Workout")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+        }
+        card(item, in: s, proxy: proxy)
+    }
+
+    private func card(_ item: SessionItem, in s: Session, proxy: ScrollViewProxy) -> some View {
+        let position = item.position
+        return ExerciseCard(
+            item: item,
+            personSets: item.sets(for: person),
+            finished: s.isFinished,
+            onChange: { (sets: [SetEntry]) in update(position: position, sets: sets) },
+            onKind: { (kind: ExerciseKind) in Task { await setKind(position: position, kind: kind) } },
+            onComplete: { scrollToNext(after: position, in: s, proxy: proxy) }
+        )
+        .id(position)
     }
 
     private func header(_ s: Session) -> some View {
