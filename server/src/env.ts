@@ -6,4 +6,9 @@ export interface Env {
   ANTHROPIC_API_KEY?: string;
   /** "1" only when testing locally: allows signing in by name, with no Apple account. */
   DEV_AUTH?: string;
+  /**
+   * SHA-256 (hex) of a one-time key that opens POST /admin/import, for loading data from
+   * elsewhere. Unset (the normal state), the route doesn't exist.
+   */
+  IMPORT_KEY_SHA256?: string;
 }

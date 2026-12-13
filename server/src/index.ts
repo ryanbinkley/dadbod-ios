@@ -399,6 +399,10 @@ route("POST", "/invites/accept", async (r, env, _p, u) => {
   const code = str(b.code, "Code", 12).toUpperCase().replace(/[^A-Z0-9]/g, "");
   const inv = await env.DB.prepare("SELECT from_user, kind, expires_at, used_by FROM invites WHERE code = ?")
     .bind(code).first<{ from_user: string; kind: string; expires_at: string; used_by: string | null }>();
+  if (!inv) {
+    const claim = await env.DB.prepare("SELECT user_id FROM claims WHERE code = ?").bind(code).first<{ user_id: string }>();
+    if (claim) { await takeOver(env, u, claim.user_id); return me(env, u); }
+  }
   if (!inv || inv.used_by || inv.expires_at < now()) throw new HttpError(404, "That code isn't valid. Ask for a new one.");
   if (inv.from_user === u) throw new HttpError(400, "That's your own code. Send it to the other person.");
   const [trainer, client] = inv.kind === "client" ? [inv.from_user, u] : [u, inv.from_user];
@@ -408,6 +412,31 @@ route("POST", "/invites/accept", async (r, env, _p, u) => {
   ]);
   return me(env, u);
 });
+/**
+ * Moves everything of a placeholder account (no Apple ID, made by an import) into the signed-in
+ * user's account: their sets, sessions, workouts and coaching links. The placeholder is deleted.
+ */
+async function takeOver(env: Env, u: string, placeholder: string) {
+  const p = await env.DB.prepare("SELECT name, apple_sub FROM users WHERE id = ?").bind(placeholder).first<{ name: string; apple_sub: string | null }>();
+  if (!p || p.apple_sub !== null || placeholder === u) throw new HttpError(404, "That code isn't valid. Ask for a new one.");
+  const q = (sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args);
+  await env.DB.batch([
+    // OR IGNORE + DELETE: where both accounts already had the same row, keep the user's own.
+    q("UPDATE OR IGNORE coaching SET trainer_id = ? WHERE trainer_id = ?", u, placeholder),
+    q("UPDATE OR IGNORE coaching SET client_id = ? WHERE client_id = ?", u, placeholder),
+    q("DELETE FROM coaching WHERE trainer_id = ? OR client_id = ? OR trainer_id = client_id", placeholder, placeholder),
+    q("UPDATE OR IGNORE session_people SET user_id = ? WHERE user_id = ?", u, placeholder),
+    q("UPDATE OR IGNORE sets SET user_id = ? WHERE user_id = ?", u, placeholder),
+    q("UPDATE workouts SET author_id = ? WHERE author_id = ?", u, placeholder),
+    q("UPDATE sessions SET created_by = ? WHERE created_by = ?", u, placeholder),
+    q("UPDATE exercises SET created_by = ? WHERE created_by = ?", u, placeholder),
+    q("UPDATE invites SET from_user = ? WHERE from_user = ?", u, placeholder),
+    q("UPDATE invites SET used_by = ? WHERE used_by = ?", u, placeholder),
+    q("UPDATE users SET name = ? WHERE id = ? AND name = ''", p.name, u),
+    q("DELETE FROM users WHERE id = ?", placeholder), // its leftover rows and claim codes go with it
+  ]);
+}
+
 route("DELETE", "/people/:id", async (_r, env, p, u) => {
   await env.DB.prepare("DELETE FROM coaching WHERE (trainer_id = ? AND client_id = ?) OR (trainer_id = ? AND client_id = ?)")
     .bind(u, p[0], p[0], u).run();
@@ -538,12 +567,26 @@ async function signIn(req: Request, env: Env, path: string): Promise<Response> {
   throw new HttpError(404, "Not found");
 }
 
+/**
+ * One-time data loading (e.g. history from the old app): runs the given statements in one
+ * transaction. Only exists while IMPORT_KEY_SHA256 is set, and needs the key it's the hash of.
+ */
+async function adminImport(req: Request, env: Env): Promise<Response> {
+  const key = req.headers.get("X-Import-Key") ?? "";
+  if (key.length < 32 || (await sha256(key)) !== env.IMPORT_KEY_SHA256) throw new HttpError(404, "Not found");
+  const b = await body<{ statements?: { sql: string; params?: unknown[] }[] }>(req);
+  if (!Array.isArray(b.statements) || b.statements.length === 0) throw new HttpError(400, "statements is required");
+  const results = await env.DB.batch(b.statements.map((s) => env.DB.prepare(s.sql).bind(...(s.params ?? []))));
+  return json({ ok: true, changes: results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const path = new URL(req.url).pathname;
     try {
       if (req.method === "GET" && path === "/") return new Response("DadBod server\n");
       if (req.method === "POST" && path.startsWith("/auth/") && path !== "/auth/signout") return await signIn(req, env, path);
+      if (req.method === "POST" && path === "/admin/import" && env.IMPORT_KEY_SHA256) return await adminImport(req, env);
       const userId = await authenticate(req, env);
       if (!userId) throw new HttpError(401, "Signed out");
       for (const [method, re, handler] of routes) {

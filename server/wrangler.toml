@@ -10,6 +10,9 @@ send_metrics = false
 [vars]
 # Sign in with Apple tokens are only accepted for these bundle IDs (Config/DadBod.xcconfig).
 APPLE_BUNDLE_IDS = "Com.ryanbinkley.dadbod"
+# TEMPORARY: opens POST /admin/import for the one-time load of the old app's history.
+# Only the key's SHA-256 is here; remove this line (closing the route) once the import is done.
+IMPORT_KEY_SHA256 = "8aa6301dc1263316e74a61261f10f7911a871d80c6f1ab370c567d1454bccdb6"
 
 [[d1_databases]]
 binding = "DB"
