@@ -35,6 +35,19 @@ struct SessionView: View {
         .navigationDestination(item: $repeatedId) { id in SessionView(sessionId: id) }
         .task { await load() }
         .errorAlert($error)
+        .sheet(isPresented: $summarizing) { summary }
+    }
+
+    @ViewBuilder
+    private var summary: some View {
+        if let binding = Binding($session) {
+            WorkoutSummaryView(session: binding,
+                               onSets: { (userId: String, position: Int, sets: [SetEntry]) in update(userId: userId, position: position, sets: sets) },
+                               onDelete: { (position: Int) in await deleteItem(position) },
+                               onAdd: { (item: InterpretedItem) in await add(item) },
+                               onLog: { await logIt() })
+                .errorAlert($error)
+        }
     }
 
     @ViewBuilder
@@ -86,16 +99,6 @@ struct SessionView: View {
                     }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete workout", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
-            }
-        }
-        .sheet(isPresented: $summarizing) {
-            if let binding = Binding($session) {
-                WorkoutSummaryView(session: binding,
-                                   onSets: { userId, position, sets in update(userId: userId, position: position, sets: sets) },
-                                   onDelete: { await deleteItem($0) },
-                                   onAdd: { await add($0) },
-                                   onLog: { await logIt() })
-                    .errorAlert($error)
             }
         }
         .sheet(isPresented: $addingExercise) {
