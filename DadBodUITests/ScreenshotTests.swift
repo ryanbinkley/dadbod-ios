@@ -16,8 +16,11 @@ final class ScreenshotTests: XCTestCase {
     /// Form rows are only created once on screen, so scroll until the row shows up.
     private func tapRow(_ label: String, in app: XCUIApplication) {
         let row = app.buttons[label].firstMatch
+        // Rows can sit behind the pinned Start workout bar; scroll them clear of it first.
+        let bar = app.buttons.matching(identifier: "Start workout").firstMatch
+        func underBar() -> Bool { bar.exists && row.frame.maxY > bar.frame.minY - 12 }
         var tries = 0
-        while !(row.exists && row.isHittable) && tries < 5 {
+        while (!(row.exists && row.isHittable) || underBar()) && tries < 5 {
             app.swipeUp()
             tries += 1
         }
