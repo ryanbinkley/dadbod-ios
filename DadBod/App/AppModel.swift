@@ -18,6 +18,8 @@ final class AppModel {
     var changes = 0
     /// The selected tab, so the home screen's buttons can jump to another one.
     var tab: AppTab = .home
+    /// Bumped to pop every tab's navigation back to its first screen (after logging a workout).
+    var goHome = 0
 
     init() {
         let args = ProcessInfo.processInfo.arguments

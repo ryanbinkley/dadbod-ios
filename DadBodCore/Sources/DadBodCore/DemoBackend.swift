@@ -194,7 +194,7 @@ public actor DemoBackend: Backend {
 
     public func session(id: String) async throws -> Session {
         guard var s = sessionStore[id] else { throw BackendError(status: 404, message: "No such session") }
-        if s.items.isEmpty, let w = workoutStore[s.workoutId ?? ""] {
+        if s.items.isEmpty, id.hasPrefix("s-past-"), let w = workoutStore[s.workoutId ?? ""] {
             s.items = w.items.map { SessionItem(position: $0.position, line: $0.line, prescription: $0.prescription, exercise: $0.exercise, people: [], kind: $0.kind, section: $0.section) }
         }
         s.items = s.items.map { item in
@@ -256,7 +256,19 @@ public actor DemoBackend: Backend {
         return try await session(id: sessionId)
     }
     public func finish(sessionId: String) async throws -> Session {
-        sessionStore[sessionId]?.finishedAt = today + "T21:00:00Z"
+        var s = try await session(id: sessionId)
+        sets.removeAll { $0.sessionId == sessionId && !$0.set.done }
+        let kept = Set(sets.filter { $0.sessionId == sessionId }.map(\.position))
+        s.items = s.items.filter { kept.contains($0.position) }.map { var i = $0; i.people = []; return i }
+        s.finishedAt = today + "T21:00:00Z"
+        sessionStore[sessionId] = s
+        return try await session(id: sessionId)
+    }
+    public func deleteItem(sessionId: String, position: Int) async throws -> Session {
+        var s = try await session(id: sessionId)
+        sets.removeAll { $0.sessionId == sessionId && $0.position == position }
+        s.items = s.items.filter { $0.position != position }.map { var i = $0; i.people = []; return i }
+        sessionStore[sessionId] = s
         return try await session(id: sessionId)
     }
     public func reopen(sessionId: String) async throws -> Session {

@@ -39,7 +39,10 @@ public protocol Backend: Sendable {
     func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session
     /// Switches how one line of a session is logged; nil goes back to the exercise's usual kind.
     func setLineKind(sessionId: String, position: Int, kind: ExerciseKind?) async throws -> Session
+    /// Logs the workout as done: exercises nobody did and sets left unticked are dropped.
     func finish(sessionId: String) async throws -> Session
+    /// Takes an exercise off a session, with everyone's sets for it.
+    func deleteItem(sessionId: String, position: Int) async throws -> Session
     func reopen(sessionId: String) async throws -> Session
     func changeDate(sessionId: String, date: String) async throws -> Session
     func deleteSession(id: String) async throws
@@ -203,6 +206,9 @@ public final class APIClient: Backend, @unchecked Sendable {
         return try await send("POST", "sessions/\(sessionId)/items", body: B(exerciseId: exerciseId, name: name, kind: kind, section: section))
     }
     public func finish(sessionId: String) async throws -> Session { try await send("POST", "sessions/\(sessionId)/finish") }
+    public func deleteItem(sessionId: String, position: Int) async throws -> Session {
+        try await send("DELETE", "sessions/\(sessionId)/items/\(position)")
+    }
     public func reopen(sessionId: String) async throws -> Session {
         struct B: Encodable { var finished = false }
         return try await send("PATCH", "sessions/\(sessionId)", body: B())

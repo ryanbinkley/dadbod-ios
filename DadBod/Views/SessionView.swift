@@ -18,6 +18,7 @@ struct SessionView: View {
     /// The new session after "Repeat this workout", to open it.
     @State private var repeatedId: String?
     @State private var repeating = false
+    @State private var summarizing = false
 
     private var person: String { personId ?? session?.people.first?.id ?? "" }
 
@@ -87,6 +88,16 @@ struct SessionView: View {
                 } label: { Image(systemName: "ellipsis.circle") }
             }
         }
+        .sheet(isPresented: $summarizing) {
+            if let binding = Binding($session) {
+                WorkoutSummaryView(session: binding,
+                                   onSets: { userId, position, sets in update(userId: userId, position: position, sets: sets) },
+                                   onDelete: { await deleteItem($0) },
+                                   onAdd: { await add($0) },
+                                   onLog: { await logIt() })
+                    .errorAlert($error)
+            }
+        }
         .sheet(isPresented: $addingExercise) {
             AddExerciseSheet { item in
                 addingExercise = false
@@ -150,8 +161,11 @@ struct SessionView: View {
     // MARK: - Saving
 
     private func update(position: Int, sets: [SetEntry]) {
+        update(userId: person, position: position, sets: sets)
+    }
+
+    private func update(userId: String, position: Int, sets: [SetEntry]) {
         guard var s = session, let i = s.items.firstIndex(where: { $0.position == position }) else { return }
-        let userId = person
         if let j = s.items[i].people.firstIndex(where: { $0.userId == userId }) {
             s.items[i].people[j].sets = sets
         } else {
@@ -180,13 +194,30 @@ struct SessionView: View {
         catch { self.error = model.handle(error) }
     }
 
+    /// Finish workout: save what's typed, then show the summary to check over before logging.
     private func finish() async {
+        hideKeyboard()
+        await flush()
+        summarizing = true
+    }
+
+    /// Log it, from the summary: anything not done is dropped, then back to Home.
+    private func logIt() async {
         hideKeyboard()
         await flush()
         do {
             session = try await model.backend.finish(sessionId: sessionId)
+            summarizing = false
             model.changes += 1
+            model.tab = .home
+            model.goHome += 1
         } catch { self.error = model.handle(error) }
+    }
+
+    private func deleteItem(_ position: Int) async {
+        await flush()
+        do { session = try await model.backend.deleteItem(sessionId: sessionId, position: position) }
+        catch { self.error = model.handle(error) }
     }
 
     /// The same exercises again, today, with the same people; sets open filled in from this time.

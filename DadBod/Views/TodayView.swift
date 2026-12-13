@@ -60,6 +60,7 @@ struct TodayView: View {
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
             .task(id: "\(person)|\(model.changes)") { await load() }
+            .onChange(of: model.goHome) { path = NavigationPath() }
             .dadbodDestinations()
             .sheet(isPresented: $writing) {
                 WriteWorkoutView { sessionId in

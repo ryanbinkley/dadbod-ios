@@ -265,6 +265,7 @@ test("every workout is saved, and a past one can be repeated", async () => {
   const s = await call(max.token, "POST", "/sessions", { workoutId: w.data.id, date: "2026-12-01" });
   await call(max.token, "PUT", `/sessions/${s.data.id}/sets`, { userId: max.user.id, position: 1, sets: [{ weight: 100, reps: 10 }] });
   await call(max.token, "PATCH", `/sessions/${s.data.id}/items/1`, { kind: "timed" });
+  await call(max.token, "PUT", `/sessions/${s.data.id}/sets`, { userId: max.user.id, position: 0, sets: [{ done: true }] });
   await call(max.token, "POST", `/sessions/${s.data.id}/finish`);
 
   const again = await call(max.token, "POST", `/sessions/${s.data.id}/repeat`, { date: "2026-12-08" });
@@ -278,4 +279,25 @@ test("every workout is saved, and a past one can be repeated", async () => {
   assert.deepEqual(again.data.items[1].people[0].sets, [], "a repeat starts with no sets logged");
   assert.equal(again.data.items[1].people[0].lastTime.sets[0].weight, 100, "and shows last time");
   assert.equal((await call((await signIn("Stranger")).token, "POST", `/sessions/${s.data.id}/repeat`, {})).status, 404);
+});
+
+test("finishing logs only what was done", async () => {
+  const ana = await signIn("Ana");
+  const w = await call(ana.token, "POST", "/workouts", { title: "Mix", items: [
+    { line: "Squat", exerciseId: null, name: "Goblet Squat", kind: "weight" },
+    { line: "Lunges", exerciseId: null, name: "Walking Lunge", kind: "bodyweight" },
+    { line: "Plank", exerciseId: null, name: "Plank", kind: "timed" },
+    { line: "Curl", exerciseId: null, name: "DB Curl", kind: "weight" },
+  ] });
+  const s = (await call(ana.token, "POST", "/sessions", { workoutId: w.data.id })).data;
+  const put = (position, sets) => call(ana.token, "PUT", `/sessions/${s.id}/sets`, { userId: ana.user.id, position, sets });
+  await put(0, [{ weight: 50, reps: 10 }, { weight: 50, reps: 10, done: false }]); // one done, one not
+  await put(1, [{ reps: 12, done: false }]); // opened but never ticked
+  await put(3, [{ weight: 25, reps: 10 }]);
+  const del = await call(ana.token, "DELETE", `/sessions/${s.id}/items/3`);
+  assert.deepEqual(del.data.items.map((i) => i.exercise.name), ["Goblet Squat", "Walking Lunge", "Plank"]);
+  const done = (await call(ana.token, "POST", `/sessions/${s.id}/finish`)).data;
+  assert.ok(done.finishedAt);
+  assert.deepEqual(done.items.map((i) => i.exercise.name), ["Goblet Squat"], "only what was done is kept");
+  assert.equal(done.items[0].people[0].sets.length, 1, "unticked sets are dropped");
 });

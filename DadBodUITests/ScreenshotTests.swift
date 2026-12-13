@@ -78,6 +78,17 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("06-sams-sets")
 
+        // Finish: the summary shows what was done; Log it goes back to Home.
+        let finish = app.buttons["Finish workout"].firstMatch
+        for _ in 0..<10 where !(finish.exists && finish.isHittable) { app.swipeUp() }
+        finish.tap()
+        let logIt = app.buttons["Log it"].firstMatch
+        XCTAssertTrue(logIt.waitForExistence(timeout: 10))
+        sleep(1)
+        snap("06b-summary")
+        logIt.tap()
+        XCTAssertTrue(app.buttons["Home start"].firstMatch.waitForExistence(timeout: 10))
+
         // Progress: Ryan's lifts.
         app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(app.navigationBars["Progress"].waitForExistence(timeout: 5))

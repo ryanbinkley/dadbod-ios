@@ -610,9 +610,29 @@ route("PATCH", "/sessions/:id/items/:position", async (r, env, p, u) => {
   return sessionJson(env, p[0]);
 });
 route("POST", "/sessions/:id/repeat", async (r, env, p, u) => repeatSession(env, u, p[0], await body(r)));
+/**
+ * Logs a workout as done. Exercises nobody did (no ticked set from anyone) are taken off it,
+ * and sets left unticked are dropped: what's left is what was performed.
+ */
 route("POST", "/sessions/:id/finish", async (_r, env, p, u) => {
   await sessionAccess(env, u, p[0]);
-  await env.DB.prepare("UPDATE sessions SET finished_at = COALESCE(finished_at, ?) WHERE id = ?").bind(now(), p[0]).run();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sets WHERE session_id = ? AND done = 0").bind(p[0]),
+    env.DB.prepare(
+      `DELETE FROM session_items WHERE session_id = ? AND NOT EXISTS
+         (SELECT 1 FROM sets x WHERE x.session_id = session_items.session_id AND x.position = session_items.position)`,
+    ).bind(p[0]),
+    env.DB.prepare("UPDATE sessions SET finished_at = COALESCE(finished_at, ?) WHERE id = ?").bind(now(), p[0]),
+  ]);
+  return sessionJson(env, p[0]);
+});
+/** Takes an exercise off a session, with everyone's sets for it. */
+route("DELETE", "/sessions/:id/items/:position", async (_r, env, p, u) => {
+  await sessionAccess(env, u, p[0]);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sets WHERE session_id = ? AND position = ?").bind(p[0], Number(p[1])),
+    env.DB.prepare("DELETE FROM session_items WHERE session_id = ? AND position = ?").bind(p[0], Number(p[1])),
+  ]);
   return sessionJson(env, p[0]);
 });
 route("PATCH", "/sessions/:id", async (r, env, p, u) => {

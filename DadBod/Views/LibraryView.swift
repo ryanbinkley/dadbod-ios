@@ -52,6 +52,7 @@ struct LibraryView: View {
             }
             .refreshable { await load() }
             .task(id: model.changes) { await load() }
+            .onChange(of: model.goHome) { path = NavigationPath() }
             .dadbodDestinations()
             .sheet(isPresented: $writing) {
                 WriteWorkoutView { sessionId in
