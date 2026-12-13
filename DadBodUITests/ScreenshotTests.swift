@@ -69,6 +69,11 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("05-logging")
 
+        // Done ticks every set and moves to the next exercise.
+        tapVisible("Done Smith Squat", in: app)
+        sleep(1)
+        snap("05b-next-exercise")
+
         app.buttons["Sam"].firstMatch.tap()
         sleep(1)
         snap("06-sams-sets")

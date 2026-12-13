@@ -34,6 +34,7 @@ struct SessionView: View {
 
     @ViewBuilder
     private func content(_ s: Session) -> some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 14) {
                 header(s)
@@ -48,8 +49,10 @@ struct SessionView: View {
                         personSets: item.sets(for: person),
                         finished: s.isFinished,
                         onChange: { sets in update(position: item.position, sets: sets) },
-                        onKind: { kind in Task { await setKind(position: item.position, kind: kind) } }
+                        onKind: { kind in Task { await setKind(position: item.position, kind: kind) } },
+                        onComplete: { scrollToNext(after: item.position, in: s, proxy: proxy) }
                     )
+                    .id(item.position)
                 }
                 if !s.isFinished {
                     Button { addingExercise = true } label: {
@@ -58,10 +61,12 @@ struct SessionView: View {
                     .buttonStyle(.bordered)
                 }
                 footer(s)
+                    .id(Self.footerId)
             }
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -183,6 +188,19 @@ struct SessionView: View {
         } catch { self.error = model.handle(error) }
     }
 
+    private static let footerId = -1
+
+    /// Brings the next exercise (or, after the last, the Finish button) to the top of the screen.
+    private func scrollToNext(after position: Int, in s: Session, proxy: ScrollViewProxy) {
+        let order = (s.items.filter(\.isWarmup) + s.items.filter { !$0.isWarmup }).map(\.position)
+        guard let i = order.firstIndex(of: position) else { return }
+        let target = i + 1 < order.count ? order[i + 1] : Self.footerId
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000) // let the card settle first
+            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(target, anchor: target == Self.footerId ? .bottom : .top) }
+        }
+    }
+
     /// The first line of the warm-up or of the working sets, to put a heading above it.
     private func firstOf(_ s: Session, warmup: Bool) -> Int? {
         s.items.first { $0.isWarmup == warmup }?.position
@@ -220,11 +238,18 @@ struct ExerciseCard: View {
     let finished: Bool
     var onChange: ([SetEntry]) -> Void
     var onKind: (ExerciseKind) -> Void = { _ in }
+    /// Every set is ticked: time to move on to the next exercise.
+    var onComplete: () -> Void = {}
 
     @State private var selected: Int?
 
     private var kind: ExerciseKind { item.logKind }
-    private var sets: [SetEntry] { personSets.sets }
+    /// What's logged so far; before anything is, the sets it opens with (last time's, unticked).
+    private var sets: [SetEntry] {
+        if !personSets.sets.isEmpty || finished { return personSets.sets }
+        return Strength.plannedSets(lastTime: personSets.lastTime?.sets, prescription: item.prescription, kind: kind)
+    }
+    private var isComplete: Bool { !sets.isEmpty && sets.allSatisfy(\.done) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -272,20 +297,33 @@ struct ExerciseCard: View {
                     HStack {
                         Button {
                             var next = sets
-                            next.append(Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets))
+                            var added = Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets)
+                            added.done = false
+                            next.append(added)
                             selected = next.count - 1
                             onChange(next)
                         } label: {
-                            Label(sets.isEmpty && personSets.lastTime != nil ? "Add set (same as last time)" : "Add set", systemImage: "plus.circle.fill")
+                            Label("Add set", systemImage: "plus.circle.fill")
                         }
                         .accessibilityIdentifier("Add set \(item.exercise.name)")
                         Spacer()
-                        if sets.isEmpty, let last = personSets.lastTime, !last.sets.isEmpty {
-                            Button("Copy all") {
-                                onChange(last.sets.enumerated().map { SetEntry(setNo: $0.offset + 1, weight: $0.element.weight, reps: $0.element.reps, seconds: $0.element.seconds) })
-                            }
-                            .font(.subheadline)
+                        // Tick every set as it stands and move on.
+                        Button {
+                            hideKeyboard()
+                            var next = sets.filter { $0.weight != nil || $0.reps != nil || $0.seconds != nil }
+                            for i in next.indices { next[i].done = true }
+                            guard !next.isEmpty else { return }
+                            onChange(next)
+                            onComplete()
+                        } label: {
+                            Label(isComplete ? "Next" : "Done", systemImage: isComplete ? "arrow.down.circle.fill" : "checkmark.circle.fill")
+                                .font(.subheadline.weight(.bold))
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(Theme.goldGradient, in: Capsule())
+                                .foregroundStyle(.black)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("Done \(item.exercise.name)")
                     }
                     .padding(.top, 2)
                 }
@@ -299,6 +337,7 @@ struct ExerciseCard: View {
         let isDone = sets.contains { $0.done }
         return Button {
             onChange(isDone ? [] : [SetEntry(setNo: 1, done: true)])
+            if !isDone { onComplete() }
         } label: {
             Label(isDone ? "Done" : "Mark done", systemImage: isDone ? "checkmark.circle.fill" : "circle")
                 .font(.body.weight(.medium))
@@ -344,6 +383,7 @@ struct ExerciseCard: View {
                         var next = sets
                         guard next.indices.contains(i) else { return }
                         next[i].weight = w
+                        next[i].done = true
                         onChange(next)
                     } label: {
                         Text(Strength.pounds(w))
@@ -370,8 +410,15 @@ struct ExerciseCard: View {
             set: { new in
                 var next = sets
                 guard next.indices.contains(i) else { return }
+                let old = next[i]
                 next[i] = new
+                // Changing a number means that set was done (just differently from the plan).
+                let edited = old.weight != new.weight || old.reps != new.reps || old.seconds != new.seconds
+                if edited { next[i].done = true }
                 onChange(next)
+                // Ticking the last open set moves on; typing doesn't, so the box stays put mid-number.
+                let ticked = !edited && !old.done && new.done
+                if ticked, next.allSatisfy(\.done) { onComplete() }
             })
     }
 

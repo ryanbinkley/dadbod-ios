@@ -180,3 +180,22 @@ final class SectionTests: XCTestCase {
         XCTAssertTrue(more.items.last?.isWarmup == true)
     }
 }
+
+final class PlannedSetsTests: XCTestCase {
+    func testLastTimeIsCopiedUnticked() {
+        let last = [SetEntry(setNo: 1, weight: 135, reps: 10), SetEntry(setNo: 2, weight: 155, reps: 8)]
+        let p = Strength.plannedSets(lastTime: last, prescription: "3x10", kind: .weight)
+        XCTAssertEqual(p.map(\.weight), [135, 155])
+        XCTAssertEqual(p.map(\.reps), [10, 8])
+        XCTAssertTrue(p.allSatisfy { !$0.done })
+    }
+
+    func testPrescriptionWhenThereIsNoLastTime() {
+        XCTAssertEqual(Strength.plannedSets(lastTime: nil, prescription: "3x10", kind: .weight).map(\.reps), [10, 10, 10])
+        XCTAssertEqual(Strength.plannedSets(lastTime: [], prescription: "3 x 30s", kind: .timed).map(\.seconds), [30, 30, 30])
+        XCTAssertEqual(Strength.plannedSets(lastTime: nil, prescription: "45s", kind: .timed).map(\.seconds), [45])
+        XCTAssertEqual(Strength.plannedSets(lastTime: nil, prescription: "1 min", kind: .timed).map(\.seconds), [60])
+        XCTAssertEqual(Strength.plannedSets(lastTime: nil, prescription: nil, kind: .bodyweight).count, 1)
+        XCTAssertEqual(Strength.plannedSets(lastTime: nil, prescription: "3x10", kind: .checkoff).count, 0)
+    }
+}

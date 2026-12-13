@@ -133,7 +133,8 @@ struct ReviewWorkoutView: View {
     var done: (String?) -> Void
 
     @Environment(AppModel.self) private var model
-    @State private var title = ""
+    /// Named for the day it's written; change it to anything.
+    @State private var title = ReviewWorkoutView.dateTitle(Date())
     @State private var saveToLibrary = false
     @State private var date = Date()
     @State private var people: Set<String> = []
@@ -175,6 +176,7 @@ struct ReviewWorkoutView: View {
 
             Section {
                 TextField("Name (e.g. Leg day A)", text: $title)
+                    .accessibilityIdentifier("Workout name")
                 Toggle("Save to Workouts to reuse", isOn: $saveToLibrary)
             }
 
@@ -227,7 +229,16 @@ struct ReviewWorkoutView: View {
             }
         }
         .onAppear { if people.isEmpty, let id = model.me?.user.id { people = [id] } }
+        // Logging an earlier day: a name that's still the default follows the date.
+        .onChange(of: date) { old, new in
+            if title == Self.dateTitle(old) { title = Self.dateTitle(new) }
+        }
         .errorAlert($error)
+    }
+
+    /// "Sunday, Dec 13"
+    static func dateTitle(_ d: Date) -> String {
+        d.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
     }
 
     private func move(_ item: InterpretedItem, to part: WorkoutSection) {

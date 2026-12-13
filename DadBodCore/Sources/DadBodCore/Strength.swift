@@ -43,6 +43,41 @@ public enum Strength {
         return SetEntry(setNo: current.count + 1, done: true)
     }
 
+    /// The sets an exercise opens with, ready to fill in and not yet ticked: last time's sets if
+    /// there were any, else what the workout said ("3x10" is three sets of 10, "3x30s" three of
+    /// 30 seconds, "45s" one), else one empty set. Warm-ups that are just ticked off get none.
+    public static func plannedSets(lastTime: [SetEntry]?, prescription: String?, kind: ExerciseKind) -> [SetEntry] {
+        if kind == .checkoff { return [] }
+        if let lastTime, !lastTime.isEmpty {
+            return lastTime.enumerated().map { i, s in
+                SetEntry(setNo: i + 1, weight: kind == .weight ? s.weight : nil,
+                         reps: kind == .timed ? nil : s.reps, seconds: kind == .timed ? s.seconds : nil, done: false)
+            }
+        }
+        let p = (prescription ?? "").lowercased()
+        var count = 1
+        var amount: Int?
+        var isTime = false
+        if let m = p.firstMatch(of: #/(\d+)\s*[x×]\s*(\d+)\s*(s\b|sec|min)?/#) {
+            count = Int(m.1) ?? 1
+            amount = Int(m.2)
+            if let unit = m.3 { isTime = true; if unit == "min", let a = amount { amount = a * 60 } }
+        } else if let m = p.firstMatch(of: #/(\d+)\s*(s\b|sec|min)/#) {
+            amount = Int(m.1)
+            isTime = true
+            if m.2 == "min", let a = amount { amount = a * 60 }
+        } else if let m = p.firstMatch(of: #/(\d+)\s*sets?/#) {
+            count = Int(m.1) ?? 1
+        }
+        count = min(max(count, 1), 10)
+        return (1...count).map { n in
+            switch kind {
+            case .timed: SetEntry(setNo: n, seconds: amount, done: false)
+            default: SetEntry(setNo: n, reps: isTime ? nil : amount, done: false)
+            }
+        }
+    }
+
     /// True if any set beats the previous best estimate (or max reps or time for exercises without weight).
     public static func isNewBest(kind: ExerciseKind, sets: [SetEntry], before: PersonSets) -> Bool {
         let done = sets.filter(\.done)
