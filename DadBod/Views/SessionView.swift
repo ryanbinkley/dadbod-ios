@@ -384,6 +384,7 @@ struct ExerciseCard: View {
                         guard next.indices.contains(i) else { return }
                         next[i].weight = w
                         next[i].done = true
+                        for j in next.indices where j > i && !next[j].done { next[j].weight = w }
                         onChange(next)
                     } label: {
                         Text(Strength.pounds(w))
@@ -415,6 +416,15 @@ struct ExerciseCard: View {
                 // Changing a number means that set was done (just differently from the plan).
                 let edited = old.weight != new.weight || old.reps != new.reps || old.seconds != new.seconds
                 if edited { next[i].done = true }
+                // A number typed into one set carries down to the sets after it that aren't done yet,
+                // so filling in the first set fills in the rest; change a later one if it was different.
+                if edited {
+                    for j in next.indices where j > i && !next[j].done {
+                        if old.weight != new.weight { next[j].weight = new.weight }
+                        if old.reps != new.reps { next[j].reps = new.reps }
+                        if old.seconds != new.seconds { next[j].seconds = new.seconds }
+                    }
+                }
                 onChange(next)
                 // Ticking the last open set moves on; typing doesn't, so the box stays put mid-number.
                 let ticked = !edited && !old.done && new.done
