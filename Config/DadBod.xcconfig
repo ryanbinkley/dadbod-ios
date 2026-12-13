@@ -5,7 +5,7 @@ DADBOD_BUNDLE_ID = Com.ryanbinkley.dadbod
 
 // Where DadBod's server lives, e.g. dadbod.example.workers.dev. Just the host: "//" would start a
 // comment here. Not a secret. The Server workflow prints it after the first deploy.
-DADBOD_SERVER_HOST =
+DADBOD_SERVER_HOST = dadbod.ryanbinkley.workers.dev
 
 // The provisioning profile for manual signing. Empty means Xcode picks one (automatic signing);
 // CI's TestFlight build sets it to the App Store profile it creates.
