@@ -21,7 +21,7 @@ struct TodayView: View {
                     poster
                     VStack(spacing: 12) {
                         Button { writing = true } label: {
-                            Label("Start workout", systemImage: "dumbbell.fill").font(.poster(24))
+                            Label("Write a workout", systemImage: "square.and.pencil").font(.poster(24))
                         }
                         .buttonStyle(GoldButtonStyle(height: 62))
                         .accessibilityIdentifier("Home start")

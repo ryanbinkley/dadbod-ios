@@ -4,40 +4,6 @@ import SwiftUI
 /// Every exercise: search by name or nickname, group by body part, movement, type, role or
 /// equipment, sort, and tap one to fix its tags, rename it or merge a duplicate into another.
 struct ExercisesView: View {
-    enum Grouping: String, CaseIterable, Identifiable {
-        case bodyPart, movement, kind, role, equipment, none
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .bodyPart: "Body part"
-            case .movement: "Push / pull"
-            case .kind: "Weighted / bodyweight / timed"
-            case .role: "Warm-up / main / accessory"
-            case .equipment: "Equipment"
-            case .none: "No groups"
-            }
-        }
-        var short: String {
-            switch self {
-            case .bodyPart: "Body part"
-            case .movement: "Movement"
-            case .kind: "Type"
-            case .role: "Role"
-            case .equipment: "Equipment"
-            case .none: "All"
-            }
-        }
-        var tagGroup: TagGroup? {
-            switch self {
-            case .bodyPart: .bodyPart
-            case .movement: .movement
-            case .role: .role
-            case .equipment: .equipment
-            case .kind, .none: nil
-            }
-        }
-    }
-
     enum Sort: String, CaseIterable, Identifiable {
         case name, uses, recent
         var id: String { rawValue }
@@ -51,7 +17,7 @@ struct ExercisesView: View {
     }
 
     @Environment(AppModel.self) private var model
-    @AppStorage("exercises.grouping") private var grouping: Grouping = .bodyPart
+    @AppStorage("exercises.grouping") private var grouping: ExerciseGrouping = .bodyPart
     @AppStorage("exercises.sort") private var sort: Sort = .name
     @State private var all: [ExerciseListing] = []
     @State private var search = ""
@@ -63,9 +29,7 @@ struct ExercisesView: View {
 
     var body: some View {
         List {
-            chips
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            GroupChips(grouping: grouping, only: $only, total: all.count)
 
             if loaded && filtered.isEmpty {
                 Text(search.isEmpty ? "No exercises here yet." : "No exercise matches “\(search)”.")
@@ -89,7 +53,7 @@ struct ExercisesView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker("Group by", selection: $grouping) {
-                        ForEach(Grouping.allCases) { g in Text(g.title).tag(g) }
+                        ForEach(ExerciseGrouping.allCases) { g in Text(g.title).tag(g) }
                     }
                     Picker("Sort", selection: $sort) {
                         ForEach(Sort.allCases) { s in Text(s.title).tag(s) }
@@ -114,39 +78,10 @@ struct ExercisesView: View {
         all.filter { $0.matches(search) && (only == nil || value(of: $0) == only) }
     }
 
-    /// The grouping value of one exercise ("legs", "weight"...), "" when it isn't tagged yet.
-    private func value(of ex: ExerciseListing) -> String {
-        switch grouping {
-        case .kind: ex.kind.rawValue
-        case .none: ""
-        default: grouping.tagGroup.flatMap { ex.tags[$0] } ?? ""
-        }
-    }
+    private func value(of ex: ExerciseListing) -> String { grouping.value(kind: ex.kind, tags: ex.tags) }
 
-    private var values: [String] {
-        switch grouping {
-        case .kind: ExerciseKind.allCases.map(\.rawValue)
-        case .none: []
-        default: grouping.tagGroup?.values ?? []
-        }
-    }
-
-    private func label(_ v: String) -> String {
-        if v.isEmpty { return "Not tagged yet" }
-        if grouping == .kind { return ExerciseKind(rawValue: v)?.label ?? v }
-        return TagGroup.label(v)
-    }
-
-    private struct ExerciseSection { var key: String; var title: String; var items: [ExerciseListing] }
-
-    private var sections: [ExerciseSection] {
-        let items = sorted(filtered)
-        guard grouping != .none else { return [ExerciseSection(key: "all", title: "All", items: items)] }
-        let order = values + [""]
-        return order.compactMap { v in
-            let these = items.filter { value(of: $0) == v }
-            return these.isEmpty ? nil : ExerciseSection(key: v.isEmpty ? "_none" : v, title: label(v), items: these)
-        }
+    private var sections: [ExerciseGrouping.Section<ExerciseListing>] {
+        grouping.sections(sorted(filtered)) { value(of: $0) }
     }
 
     private func sorted(_ list: [ExerciseListing]) -> [ExerciseListing] {
@@ -158,30 +93,6 @@ struct ExercisesView: View {
     }
 
     // MARK: Views
-
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip(grouping == .none ? "All \(all.count)" : "All", on: only == nil) { only = nil }
-                ForEach(values, id: \.self) { v in
-                    chip(label(v), on: only == v) { only = only == v ? nil : v }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(on ? .semibold : .regular))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(on ? AnyShapeStyle(Theme.goldGradient) : AnyShapeStyle(.quaternary), in: Capsule())
-                .foregroundStyle(on ? .black : .primary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
 
     private func row(_ ex: ExerciseListing) -> some View {
         HStack(spacing: 12) {

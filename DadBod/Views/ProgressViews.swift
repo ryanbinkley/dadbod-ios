@@ -2,11 +2,30 @@ import Charts
 import DadBodCore
 import SwiftUI
 
-/// Every exercise's best numbers, biggest gains first to catch the eye.
+/// Every exercise's best numbers: search, group by body part, movement and so on, and sort.
 struct ProgressTab: View {
+    enum Sort: String, CaseIterable, Identifiable {
+        case recent, gain, days, name
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .recent: "Recently done"
+            case .gain: "Biggest gain (90 days)"
+            case .days: "Most workouts"
+            case .name: "A to Z"
+            }
+        }
+    }
+
     @Environment(AppModel.self) private var model
+    @AppStorage("progress.grouping") private var grouping: ExerciseGrouping = .bodyPart
+    @AppStorage("progress.sort") private var sort: Sort = .recent
     @State private var entries: [ProgressEntry] = []
+    /// Tags and nicknames, from the exercise list.
+    @State private var listings: [String: ExerciseListing] = [:]
     @State private var personId: String?
+    @State private var search = ""
+    @State private var only: String?
     @State private var loaded = false
     @State private var error: String?
 
@@ -25,14 +44,43 @@ struct ProgressTab: View {
                 if loaded && entries.isEmpty {
                     Text("Log a workout and your lifts show up here: max weight, estimated 1-rep max and how they're trending.")
                         .foregroundStyle(.secondary)
+                } else if !entries.isEmpty {
+                    GroupChips(grouping: grouping, only: $only, total: entries.count)
+                    if filtered.isEmpty {
+                        Text(search.isEmpty ? "Nothing logged in this group yet." : "No lift matches “\(search)”.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                ForEach(entries) { e in
-                    NavigationLink(value: Route.exercise(userId: person, exerciseId: e.exercise.id, name: e.exercise.name)) {
-                        ProgressRow(entry: e)
+                ForEach(sections, id: \.key) { section in
+                    Section {
+                        ForEach(section.items) { e in
+                            NavigationLink(value: Route.exercise(userId: person, exerciseId: e.exercise.id, name: e.exercise.name)) {
+                                ProgressRow(entry: e)
+                            }
+                        }
+                    } header: {
+                        if grouping != .none { ScoreboardHeader(title: "\(section.title) · \(section.items.count)") }
                     }
                 }
             }
             .navigationTitle("Progress")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search lifts and nicknames")
+            .autocorrectionDisabled()
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Group by", selection: $grouping) {
+                            ForEach(ExerciseGrouping.allCases) { g in Text(g.title).tag(g) }
+                        }
+                        Picker("Sort", selection: $sort) {
+                            ForEach(Sort.allCases) { s in Text(s.title).tag(s) }
+                        }
+                    } label: {
+                        Label("Group and sort", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                }
+            }
+            .onChange(of: grouping) { only = nil }
             .refreshable { await load() }
             .task(id: "\(person)|\(model.changes)") { await load() }
             .dadbodDestinations()
@@ -40,10 +88,51 @@ struct ProgressTab: View {
         }
     }
 
+    private func value(of e: ProgressEntry) -> String {
+        grouping.value(kind: e.exercise.kind, tags: listings[e.exercise.id]?.tags)
+    }
+
+    private var filtered: [ProgressEntry] {
+        entries.filter { e in
+            let found = listings[e.exercise.id]?.matches(search)
+                ?? ExerciseListing(id: e.exercise.id, name: e.exercise.name, kind: e.exercise.kind, tags: ExerciseTags()).matches(search)
+            return found && (only == nil || value(of: e) == only)
+        }
+    }
+
+    private var sections: [ExerciseGrouping.Section<ProgressEntry>] {
+        grouping.sections(sorted(filtered)) { value(of: $0) }
+    }
+
+    private func sorted(_ list: [ProgressEntry]) -> [ProgressEntry] {
+        let byName: (ProgressEntry, ProgressEntry) -> Bool = { $0.exercise.name.localizedCaseInsensitiveCompare($1.exercise.name) == .orderedAscending }
+        switch sort {
+        case .name: return list.sorted(by: byName)
+        case .recent: return list.sorted { ($0.lastDate ?? "", $1.exercise.name) > ($1.lastDate ?? "", $0.exercise.name) }
+        case .days: return list.sorted { ($0.days, $1.exercise.name) > ($1.days, $0.exercise.name) }
+        case .gain:
+            // Lifts that went up most first; ones with no change to compare come last.
+            return list.sorted { a, b in
+                switch (a.e1rmChange, b.e1rmChange) {
+                case let (x?, y?): x != y ? x > y : byName(a, b)
+                case (.some, nil): true
+                case (nil, .some): false
+                case (nil, nil): byName(a, b)
+                }
+            }
+        }
+    }
+
     private func load() async {
         guard !person.isEmpty else { return }
-        do { entries = try await model.backend.progress(userId: person); loaded = true }
-        catch { self.error = model.handle(error) }
+        do {
+            async let progress = model.backend.progress(userId: person)
+            async let list = model.backend.exerciseList()
+            entries = try await progress
+            // Tags only help sort and search; the list still shows without them.
+            if let l = try? await list { listings = Dictionary(l.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+            loaded = true
+        } catch { self.error = model.handle(error) }
     }
 }
 
