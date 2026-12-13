@@ -8,13 +8,11 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 const PORT = 8790 + Math.floor(Math.random() * 100);
 const BASE = `http://127.0.0.1:${PORT}`;
 const persist = mkdtempSync(join(tmpdir(), "dadbod-d1-"));
-const IMPORT_KEY = "test-import-key-0123456789abcdef0123456789";
 let server;
 
 before(async () => {
@@ -23,8 +21,7 @@ before(async () => {
     cwd, stdio: "ignore", env: { ...process.env, CI: "1" },
   });
   server = spawn("npx", ["wrangler", "dev", "--local", "--port", String(PORT), "--persist-to", persist,
-    "--var", "DEV_AUTH:1", "--var", "ANTHROPIC_API_KEY:",
-    "--var", `IMPORT_KEY_SHA256:${createHash("sha256").update(IMPORT_KEY).digest("hex")}`], { cwd, stdio: "ignore", detached: true });
+    "--var", "DEV_AUTH:1", "--var", "ANTHROPIC_API_KEY:"], { cwd, stdio: "ignore", detached: true });
   for (let i = 0; i < 120; i++) {
     try { if ((await fetch(BASE + "/")).ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 500));
@@ -174,23 +171,20 @@ test("a whole training day", async () => {
 });
 
 test("imported history is taken over with a claim code", async () => {
-  const load = (key, statements) => fetch(BASE + "/admin/import", {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Import-Key": key }, body: JSON.stringify({ statements }),
-  });
+  // A placeholder person with one old set, as an import makes them.
   const t = "2026-06-05T15:00:00Z";
-  const statements = [
-    ["INSERT INTO users (id, apple_sub, name, created_at) VALUES ('old-pat', NULL, 'Pat', ?)", [t]],
-    ["INSERT INTO claims (code, user_id, created_at) VALUES ('PATPAT', 'old-pat', ?)", [t]],
-    ["INSERT INTO exercises (id, name, kind, created_by, created_at) VALUES ('old-ex', 'Old Press', 'weight', NULL, ?)", [t]],
-    ["INSERT INTO sessions (id, workout_id, title, date, created_by, created_at, finished_at) VALUES ('old-s', NULL, 'Old day', '2026-06-05', 'old-pat', ?, ?)", [t, t]],
-    ["INSERT INTO session_items (session_id, position, exercise_id, line, prescription) VALUES ('old-s', 0, 'old-ex', 'Old Press', NULL)", []],
-    ["INSERT INTO session_people (session_id, user_id) VALUES ('old-s', 'old-pat')", []],
-    ["INSERT INTO sets (session_id, user_id, position, set_no, exercise_id, date, weight, reps, seconds, done, updated_at) VALUES ('old-s', 'old-pat', 0, 1, 'old-ex', '2026-06-05', 100, 5, NULL, 1, ?)", [t]],
-  ].map(([sql, params]) => ({ sql, params }));
-
-  assert.equal((await load("wrong-key-wrong-key-wrong-key-wrong-key", statements)).status, 404, "the import needs the key");
-  const ok = await load(IMPORT_KEY, statements);
-  assert.equal(ok.status, 200);
+  const sql = [
+    `INSERT INTO users (id, apple_sub, name, created_at) VALUES ('old-pat', NULL, 'Pat', '${t}')`,
+    `INSERT INTO claims (code, user_id, created_at) VALUES ('PATPAT', 'old-pat', '${t}')`,
+    `INSERT INTO exercises (id, name, kind, created_by, created_at) VALUES ('old-ex', 'Old Press', 'weight', NULL, '${t}')`,
+    `INSERT INTO sessions (id, workout_id, title, date, created_by, created_at, finished_at) VALUES ('old-s', NULL, 'Old day', '2026-06-05', 'old-pat', '${t}', '${t}')`,
+    `INSERT INTO session_items (session_id, position, exercise_id, line, prescription) VALUES ('old-s', 0, 'old-ex', 'Old Press', NULL)`,
+    `INSERT INTO session_people (session_id, user_id) VALUES ('old-s', 'old-pat')`,
+    `INSERT INTO sets (session_id, user_id, position, set_no, exercise_id, date, weight, reps, seconds, done, updated_at) VALUES ('old-s', 'old-pat', 0, 1, 'old-ex', '2026-06-05', 100, 5, NULL, 1, '${t}')`,
+  ].join("; ");
+  execFileSync("npx", ["wrangler", "d1", "execute", "dadbod", "--local", "--persist-to", persist, "--command", sql], {
+    cwd: new URL("..", import.meta.url).pathname, stdio: "ignore", env: { ...process.env, CI: "1" },
+  });
 
   const pat = await signIn("Patricia");
   const claimed = await call(pat.token, "POST", "/invites/accept", { code: "patpat" });

@@ -567,26 +567,12 @@ async function signIn(req: Request, env: Env, path: string): Promise<Response> {
   throw new HttpError(404, "Not found");
 }
 
-/**
- * One-time data loading (e.g. history from the old app): runs the given statements in one
- * transaction. Only exists while IMPORT_KEY_SHA256 is set, and needs the key it's the hash of.
- */
-async function adminImport(req: Request, env: Env): Promise<Response> {
-  const key = req.headers.get("X-Import-Key") ?? "";
-  if (key.length < 32 || (await sha256(key)) !== env.IMPORT_KEY_SHA256) throw new HttpError(404, "Not found");
-  const b = await body<{ statements?: { sql: string; params?: unknown[] }[] }>(req);
-  if (!Array.isArray(b.statements) || b.statements.length === 0) throw new HttpError(400, "statements is required");
-  const results = await env.DB.batch(b.statements.map((s) => env.DB.prepare(s.sql).bind(...(s.params ?? []))));
-  return json({ ok: true, changes: results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
-}
-
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const path = new URL(req.url).pathname;
     try {
       if (req.method === "GET" && path === "/") return new Response("DadBod server\n");
       if (req.method === "POST" && path.startsWith("/auth/") && path !== "/auth/signout") return await signIn(req, env, path);
-      if (req.method === "POST" && path === "/admin/import" && env.IMPORT_KEY_SHA256) return await adminImport(req, env);
       const userId = await authenticate(req, env);
       if (!userId) throw new HttpError(401, "Signed out");
       for (const [method, re, handler] of routes) {
