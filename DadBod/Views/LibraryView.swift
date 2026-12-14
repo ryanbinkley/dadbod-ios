@@ -57,7 +57,7 @@ struct LibraryView: View {
             .sheet(isPresented: $writing) {
                 WriteWorkoutView { sessionId in
                     writing = false
-                    if let sessionId { path.append(Route.session(sessionId)) }
+                    if let sessionId { model.openWorkout(sessionId) }
                 }
             }
             .errorAlert($error)

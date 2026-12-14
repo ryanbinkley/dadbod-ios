@@ -19,6 +19,15 @@ struct DadBodApp: App {
 
 enum AppTab: Hashable { case home, workouts, progress, people }
 
+private struct AppTabKey: EnvironmentKey { static let defaultValue: AppTab = .home }
+extension EnvironmentValues {
+    /// Which tab a screen is in.
+    var appTab: AppTab {
+        get { self[AppTabKey.self] }
+        set { self[AppTabKey.self] = newValue }
+    }
+}
+
 /// Places a screen can open, shared by every tab's navigation stack.
 enum Route: Hashable {
     case session(String)
@@ -50,18 +59,26 @@ struct MainTabs: View {
         // Solid tab bar: long workouts scroll under it, and see-through text clashed.
         TabView(selection: $model.tab) {
             TodayView()
+                .safeAreaInset(edge: .bottom) { ResumeBar(tab: .home) }
+                .environment(\.appTab, .home)
                 .tag(AppTab.home)
                 .tabItem { Label("Home", systemImage: "trophy.fill") }
                 .toolbarBackground(.visible, for: .tabBar)
             LibraryView()
+                .safeAreaInset(edge: .bottom) { ResumeBar(tab: .workouts) }
+                .environment(\.appTab, .workouts)
                 .tag(AppTab.workouts)
                 .tabItem { Label("Workouts", systemImage: "list.bullet.rectangle") }
                 .toolbarBackground(.visible, for: .tabBar)
             ProgressTab()
+                .safeAreaInset(edge: .bottom) { ResumeBar(tab: .progress) }
+                .environment(\.appTab, .progress)
                 .tag(AppTab.progress)
                 .tabItem { Label("Progress", systemImage: "chart.line.uptrend.xyaxis") }
                 .toolbarBackground(.visible, for: .tabBar)
             PeopleView()
+                .safeAreaInset(edge: .bottom) { ResumeBar(tab: .people) }
+                .environment(\.appTab, .people)
                 .tag(AppTab.people)
                 .tabItem { Label("People", systemImage: "person.2.fill") }
                 .toolbarBackground(.visible, for: .tabBar)

@@ -61,6 +61,13 @@ struct TodayView: View {
             .refreshable { await load() }
             .task(id: "\(person)|\(model.changes)") { await load() }
             .onChange(of: model.goHome) { path = NavigationPath() }
+            .onChange(of: model.resume, initial: true) { _, id in
+                guard let id else { return }
+                model.resume = nil
+                var p = NavigationPath()
+                p.append(Route.session(id))
+                path = p
+            }
             .dadbodDestinations()
             .sheet(isPresented: $writing) {
                 WriteWorkoutView { sessionId in
@@ -167,7 +174,21 @@ struct TodayView: View {
         guard !person.isEmpty else { return }
         loading = true
         defer { loading = false }
-        do { sessions = try await model.backend.sessions(userId: person) }
-        catch { self.error = model.handle(error) }
+        do {
+            sessions = try await model.backend.sessions(userId: person)
+            noteLiveWorkout()
+        } catch { self.error = model.handle(error) }
+    }
+
+    /// Keep the Resume bar right: pick up my open workout (say after the app restarts),
+    /// and drop one that's been finished.
+    private func noteLiveWorkout() {
+        guard person == me?.user.id else { return }
+        if let live = model.live, sessions.contains(where: { $0.id == live.id && $0.finishedAt != nil }) {
+            model.live = nil
+        }
+        if model.live == nil, let open = sessions.first(where: { $0.finishedAt == nil }) {
+            model.live = .init(id: open.id, title: open.title)
+        }
     }
 }

@@ -19,9 +19,16 @@ struct WorkoutSummaryView: View {
     @State private var confirmDelete: SessionItem?
 
     /// In the order they were done: warm-up first.
-    private var ordered: [SessionItem] { session.items.filter(\.isWarmup) + session.items.filter { !$0.isWarmup } }
-    private var performed: [SessionItem] { ordered.filter(Self.wasDone) }
-    private var skipped: [SessionItem] { ordered.filter { !Self.wasDone($0) } }
+    private var performed: [SessionItem] { Self.performed(session) }
+    private var skipped: [SessionItem] { Self.ordered(session).filter { !Self.wasDone($0) } }
+
+    /// Warm-up first, then the working sets.
+    static func ordered(_ session: Session) -> [SessionItem] {
+        session.items.filter(\.isWarmup) + session.items.filter { !$0.isWarmup }
+    }
+
+    /// What was actually done, in order.
+    static func performed(_ session: Session) -> [SessionItem] { ordered(session).filter(wasDone) }
 
     /// Someone ticked at least one set (or ticked off the warm-up).
     static func wasDone(_ item: SessionItem) -> Bool {
@@ -32,18 +39,7 @@ struct WorkoutSummaryView: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(session.title).font(.poster(28)).foregroundStyle(Theme.gold)
-                        Text(Day.friendly(session.date) + (session.people.count > 1 ? " · " + session.people.map(\.displayName).joined(separator: ", ") : ""))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        HStack(spacing: 18) {
-                            stat("\(performed.count)", "exercises")
-                            stat("\(doneSets)", "sets")
-                            if bests > 0 { stat("\(bests)", bests == 1 ? "new best" : "new bests", trophy: true) }
-                        }
-                        .padding(.top, 6)
-                    }
-                    .padding(.vertical, 4)
+                    SummaryHeading(session: session)
                 }
                 .listRowBackground(Color.clear)
 
@@ -53,7 +49,7 @@ struct WorkoutSummaryView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(performed, id: \.position) { item in
-                        Button { editing = item.position } label: { row(item) }
+                        Button { editing = item.position } label: { SummaryRow(item: item, session: session, chevron: true) }
                             .tint(.primary)
                             .swipeActions {
                                 Button(role: .destructive) { confirmDelete = item } label: { Label("Delete", systemImage: "trash") }
@@ -121,53 +117,6 @@ struct WorkoutSummaryView: View {
         .interactiveDismissDisabled(logging)
     }
 
-    private var doneSets: Int {
-        performed.reduce(0) { n, item in
-            n + (item.logKind == .checkoff ? 0 : item.people.reduce(0) { $0 + $1.sets.filter(\.done).count })
-        }
-    }
-
-    private var bests: Int {
-        performed.reduce(0) { n, item in
-            n + item.people.filter { Strength.isNewBest(kind: item.logKind, sets: $0.sets, before: $0) }.count
-        }
-    }
-
-    private func stat(_ value: String, _ label: String, trophy: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                if trophy { Image(systemName: "trophy.fill").foregroundStyle(.yellow) }
-                Text(value).font(.poster(26)).monospacedDigit()
-            }
-            Text(label).font(.caption).textCase(.uppercase).foregroundStyle(.secondary)
-        }
-    }
-
-    private func row(_ item: SessionItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Image(systemName: item.logKind.systemImage).foregroundStyle(Theme.gold).frame(width: 22)
-                Text(item.exercise.name).font(.headline)
-                if item.isWarmup {
-                    Text("WARM-UP").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if item.people.contains(where: { Strength.isNewBest(kind: item.logKind, sets: $0.sets, before: $0) }) {
-                    Image(systemName: "trophy.fill").foregroundStyle(.yellow)
-                }
-                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
-            }
-            ForEach(session.people) { p in
-                let done = item.sets(for: p.id).sets.filter(\.done)
-                if !done.isEmpty {
-                    Text((session.people.count > 1 ? "\(p.displayName): " : "") + Strength.describe(done, kind: item.logKind))
-                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                        .padding(.leading, 30)
-                }
-            }
-        }
-        .contentShape(Rectangle())
-    }
 }
 
 /// Fix one exercise's sets from the summary, for each person in the workout.
@@ -200,6 +149,116 @@ private struct SummaryItemEditor: View {
                 Spacer()
                 Button("Done") { hideKeyboard() }
             }
+        }
+    }
+}
+
+/// The top of a workout summary: name, date, who, and the totals.
+struct SummaryHeading: View {
+    let session: Session
+
+    private var performed: [SessionItem] { WorkoutSummaryView.performed(session) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(session.title).font(.poster(28)).foregroundStyle(Theme.gold)
+            Text(Day.friendly(session.date) + (session.people.count > 1 ? " · " + session.people.map(\.displayName).joined(separator: ", ") : ""))
+                .font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 18) {
+                stat("\(performed.count)", "exercises")
+                stat("\(doneSets)", "sets")
+                if bests > 0 { stat("\(bests)", bests == 1 ? "new best" : "new bests", trophy: true) }
+            }
+            .padding(.top, 6)
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowBackground(Color.clear)
+    }
+
+    private var doneSets: Int {
+        performed.reduce(0) { n, item in
+            n + (item.logKind == .checkoff ? 0 : item.people.reduce(0) { $0 + $1.sets.filter(\.done).count })
+        }
+    }
+
+    private var bests: Int {
+        performed.reduce(0) { n, item in
+            n + item.people.filter { Strength.isNewBest(kind: item.logKind, sets: $0.sets, before: $0) }.count
+        }
+    }
+
+    private func stat(_ value: String, _ label: String, trophy: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                if trophy { Image(systemName: "trophy.fill").foregroundStyle(.yellow) }
+                Text(value).font(.poster(26)).monospacedDigit()
+            }
+            Text(label).font(.caption).textCase(.uppercase).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// One exercise in a summary, with what each person did.
+struct SummaryRow: View {
+    let item: SessionItem
+    let session: Session
+    var chevron = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: item.logKind.systemImage).foregroundStyle(Theme.gold).frame(width: 22)
+                Text(item.exercise.name).font(.headline)
+                if item.isWarmup {
+                    Text("WARM-UP").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if item.people.contains(where: { Strength.isNewBest(kind: item.logKind, sets: $0.sets, before: $0) }) {
+                    Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+                }
+                if chevron {
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                }
+            }
+            ForEach(session.people) { (p: Person) in
+                let done = item.sets(for: p.id).sets.filter(\.done)
+                if !done.isEmpty {
+                    Text((session.people.count > 1 ? "\(p.displayName): " : "") + Strength.describe(done, kind: item.logKind))
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        .padding(.leading, 30)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Shown at the bottom of every tab while a workout is going and not on screen: tap to get back to it.
+struct ResumeBar: View {
+    let tab: AppTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let live = model.live, model.onScreen[tab] != live.id {
+            Button { model.openWorkout(live.id) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "figure.strengthtraining.traditional").font(.title3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Workout in progress").font(.poster(15, weight: .heavy)).textCase(.uppercase)
+                        Text(live.title).font(.caption.weight(.semibold)).lineLimit(1).opacity(0.75)
+                    }
+                    Spacer(minLength: 8)
+                    Text("Resume").font(.headline)
+                    Image(systemName: "chevron.right").font(.subheadline.weight(.bold))
+                }
+                .foregroundStyle(.black)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Theme.goldGradient, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12).padding(.bottom, 6)
+            .accessibilityIdentifier("Resume workout")
         }
     }
 }

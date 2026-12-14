@@ -1,13 +1,14 @@
 import DadBodCore
 import SwiftUI
 
-/// Doing a workout: each exercise with last time, current max and the sets being logged.
-/// Every change is saved a moment after it's made.
+/// A workout. In progress: each exercise with last time, current max and the sets being logged;
+/// every change is saved a moment after it's made. Finished: its summary.
 struct SessionView: View {
     let sessionId: String
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTab) private var tab
     @State private var session: Session?
     @State private var personId: String?
     @State private var saving: [String: Task<Void, Never>] = [:]
@@ -15,8 +16,6 @@ struct SessionView: View {
     @State private var addingExercise = false
     @State private var confirmDelete = false
     @State private var editingDate = false
-    /// The new session after "Repeat this workout", to open it.
-    @State private var repeatedId: String?
     @State private var repeating = false
     @State private var summarizing = false
 
@@ -25,14 +24,15 @@ struct SessionView: View {
     var body: some View {
         Group {
             if let session {
-                content(session)
+                screen(session)
             } else {
                 ProgressView()
             }
         }
-        .navigationTitle(session?.title ?? "")
+        .navigationTitle(session.map { $0.isFinished ? "Workout summary" : "Workout in progress" } ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $repeatedId) { id in SessionView(sessionId: id) }
+        .onAppear { model.onScreen[tab] = sessionId }
+        .onDisappear { if model.onScreen[tab] == sessionId { model.onScreen[tab] = nil } }
         .task { await load() }
         .errorAlert($error)
         .sheet(isPresented: $summarizing) { summary }
@@ -72,6 +72,14 @@ struct SessionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         }
+    }
+
+    /// In progress: the exercises to log. Finished: the summary.
+    @ViewBuilder
+    private func screen(_ s: Session) -> some View {
+        Group {
+            if s.isFinished { past(s) } else { content(s) }
+        }
         .toolbar { toolbar(s) }
         .sheet(isPresented: $addingExercise) {
             AddExerciseSheet { item in
@@ -92,6 +100,39 @@ struct SessionView: View {
         }
     }
 
+    /// A finished workout: what was done, and a way to do it again.
+    private func past(_ s: Session) -> some View {
+        List {
+            Section {
+                SummaryHeading(session: s)
+            }
+            .listRowBackground(Color.clear)
+            Section {
+                let done = WorkoutSummaryView.performed(s)
+                if done.isEmpty {
+                    Text("Nothing was logged in this one.").foregroundStyle(.secondary)
+                }
+                ForEach(done, id: \.position) { (item: SessionItem) in
+                    SummaryRow(item: item, session: s)
+                }
+            } header: {
+                ScoreboardHeader(title: "Results")
+            } footer: {
+                Text("To change it, use ⋯ > Edit this workout.")
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button { Task { await repeatWorkout() } } label: {
+                Label(repeating ? "Starting…" : "Repeat this workout", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(GoldButtonStyle())
+            .disabled(repeating)
+            .accessibilityIdentifier("Repeat this workout")
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(.bar)
+        }
+    }
+
     @ToolbarContentBuilder
     private func toolbar(_ s: Session) -> some ToolbarContent {
         ToolbarItemGroup(placement: .keyboard) {
@@ -103,7 +144,7 @@ struct SessionView: View {
                 Button { Task { await repeatWorkout() } } label: { Label("Repeat this workout", systemImage: "arrow.clockwise") }
                 Button { editingDate = true } label: { Label("Change date", systemImage: "calendar") }
                 if s.isFinished {
-                    Button { Task { await reopen() } } label: { Label("Keep logging", systemImage: "pencil") }
+                    Button { Task { await reopen() } } label: { Label("Edit this workout", systemImage: "pencil") }
                 }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete workout", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis.circle") }
@@ -147,7 +188,10 @@ struct SessionView: View {
 
     private func header(_ s: Session) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(Day.friendly(s.date)).font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.title).font(.poster(26)).foregroundStyle(Theme.gold)
+                Text(Day.friendly(s.date)).font(.subheadline).foregroundStyle(.secondary)
+            }
             if s.people.count > 1 {
                 Picker("Who's logging", selection: Binding(get: { person }, set: { personId = $0 })) {
                     ForEach(s.people) { p in Text(p.id == model.me?.user.id ? "Me" : p.displayName).tag(p.id) }
@@ -160,30 +204,15 @@ struct SessionView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
     private func footer(_ s: Session) -> some View {
-        if s.isFinished {
-            VStack(spacing: 14) {
-                Label("Finished. Champion.", systemImage: "trophy.fill")
-                    .font(.poster(20)).textCase(.uppercase).foregroundStyle(Theme.gold)
-                Button { Task { await repeatWorkout() } } label: {
-                    Label(repeating ? "Starting…" : "Repeat this workout", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(DarkGoldButtonStyle())
-                .disabled(repeating)
-                .accessibilityIdentifier("Repeat this workout")
-            }
-            .padding(.top, 8)
-        } else {
-            Button {
-                Task { await finish() }
-            } label: {
-                Text("Finish workout")
-            }
-            .buttonStyle(GoldButtonStyle())
-            .padding(.top, 8)
-            .accessibilityIdentifier("Finish workout")
+        Button {
+            Task { await finish() }
+        } label: {
+            Text("Finish workout")
         }
+        .buttonStyle(GoldButtonStyle())
+        .padding(.top, 8)
+        .accessibilityIdentifier("Finish workout")
     }
 
     // MARK: - Saving
@@ -225,8 +254,20 @@ struct SessionView: View {
     }
 
     private func load() async {
-        do { session = try await model.backend.session(id: sessionId) }
-        catch { self.error = model.handle(error) }
+        do {
+            session = try await model.backend.session(id: sessionId)
+            noteLive()
+        } catch { self.error = model.handle(error) }
+    }
+
+    /// Keep the Resume bar pointing at this workout while it's going.
+    private func noteLive() {
+        guard let s = session else { return }
+        if !s.isFinished {
+            model.live = .init(id: s.id, title: s.title)
+        } else if model.live?.id == s.id {
+            model.live = nil
+        }
     }
 
     /// Finish workout: save what's typed, then show the summary to check over before logging.
@@ -242,6 +283,7 @@ struct SessionView: View {
         await flush()
         do {
             session = try await model.backend.finish(sessionId: sessionId)
+            noteLive()
             summarizing = false
             model.changes += 1
             model.tab = .home
@@ -263,12 +305,16 @@ struct SessionView: View {
         do {
             let s = try await model.backend.repeatSession(sessionId: sessionId, date: Day.string(Date()), people: nil)
             model.changes += 1
-            repeatedId = s.id
+            model.openWorkout(s.id)
         } catch { self.error = model.handle(error) }
     }
 
     private func reopen() async {
-        do { session = try await model.backend.reopen(sessionId: sessionId) }
+        do {
+            session = try await model.backend.reopen(sessionId: sessionId)
+            noteLive()
+            model.changes += 1
+        }
         catch { self.error = model.handle(error) }
     }
 
@@ -313,6 +359,7 @@ struct SessionView: View {
     private func delete() async {
         do {
             try await model.backend.deleteSession(id: sessionId)
+            if model.live?.id == sessionId { model.live = nil }
             model.changes += 1
             dismiss()
         } catch { self.error = model.handle(error) }

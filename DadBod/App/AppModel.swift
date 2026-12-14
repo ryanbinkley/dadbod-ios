@@ -21,6 +21,20 @@ final class AppModel {
     /// Bumped to pop every tab's navigation back to its first screen (after logging a workout).
     var goHome = 0
 
+    /// The workout being done right now, so it can be got back to from any tab.
+    struct LiveWorkout: Equatable { var id: String; var title: String }
+    var live: LiveWorkout?
+    /// A workout for Home to open (Home pushes it and clears this).
+    var resume: String?
+    /// The workout each tab is showing, so the Resume bar stays out of its way there.
+    var onScreen: [AppTab: String] = [:]
+
+    /// Go to a workout in progress: it always opens on Home, wherever it was started.
+    func openWorkout(_ id: String) {
+        tab = .home
+        resume = id
+    }
+
     init() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-demo") {
@@ -79,6 +93,7 @@ final class AppModel {
     }
 
     private func signedOutLocally() {
+        live = nil
         Keychain.token = nil
         (backend as? APIClient)?.token = nil
         me = nil

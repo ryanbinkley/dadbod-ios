@@ -79,6 +79,15 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("06-sams-sets")
 
+        // Leave the workout for another tab: the Resume bar brings it back.
+        app.tabBars.buttons["Progress"].tap()
+        let resume = app.buttons["Resume workout"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 5), "Resume bar shows on other tabs")
+        sleep(1)
+        snap("06a-resume-bar")
+        resume.tap()
+        XCTAssertTrue(app.buttons["Finish workout"].firstMatch.waitForExistence(timeout: 5))
+
         // Finish: the summary shows what was done; Log it goes back to Home.
         let finish = app.buttons["Finish workout"].firstMatch
         for _ in 0..<10 where !(finish.exists && finish.isHittable) { app.swipeUp() }
