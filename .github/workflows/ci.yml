@@ -13,6 +13,10 @@ on:
         description: Upload to TestFlight
         type: boolean
         default: false
+      runner:
+        description: Mac to build on (macos-15-intel when GitHub is short of Apple-silicon Macs)
+        type: string
+        default: macos-latest
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -46,8 +50,9 @@ jobs:
     name: Build, test and ship (iOS)
     needs: core
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    # macos-latest: the macos-15 and macos-15-intel labels never got a machine for this repo.
-    runs-on: macos-latest
+    # macos-latest normally. When GitHub is short of Apple-silicon Macs ("job was not acquired"),
+    # run it by hand with runner set to macos-15-intel.
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 75
     permissions:
       contents: write   # to publish screenshots to the ci-screenshots branch
