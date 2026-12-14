@@ -200,12 +200,19 @@ struct SessionView: View {
         }
         session = s
         let key = "\(userId)|\(position)"
-        saving[key]?.cancel()
+        // Typing again restarts the wait, but a save already on its way is never cancelled
+        // (that used to show up as "Couldn't reach DadBod's server"). Saves for the same
+        // exercise go one after another, so the newest numbers always land last.
+        let previous = saving[key]
+        previous?.cancel()
+        let backend = model.backend
         saving[key] = Task {
+            await previous?.value
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
+            let send = Task { try await backend.putSets(sessionId: sessionId, userId: userId, position: position, sets: sets) }
             do {
-                try await model.backend.putSets(sessionId: sessionId, userId: userId, position: position, sets: sets)
+                try await send.value
             } catch {
                 self.error = model.handle(error)
             }
@@ -573,11 +580,13 @@ struct NumberField: View {
     let unit: String
     let decimals: Bool
     @State private var text = ""
+    /// The number that was there before tapping in, shown faintly and put back if nothing is typed.
+    @State private var before: Double?
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 4) {
-            TextField("–", text: $text)
+            TextField(focused ? format(before) : "–", text: $text)
                 .keyboardType(decimals ? .decimalPad : .numberPad)
                 .multilineTextAlignment(.trailing)
                 .font(.body.monospacedDigit().weight(.semibold))
@@ -586,13 +595,25 @@ struct NumberField: View {
                 .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
                 .focused($focused)
                 .onChange(of: text) { _, new in
+                    if new.isEmpty && focused { return } // cleared to type a new number
                     let parsed = Double(new.replacingOccurrences(of: ",", with: "."))
                     if parsed != value { value = new.isEmpty ? nil : parsed ?? value }
                 }
             Text(unit).font(.caption).foregroundStyle(.secondary)
         }
         .onAppear { text = format(value) }
+        .onChange(of: focused) { _, isFocused in
+            if isFocused {
+                // Tapping in clears the box so a new number can be typed straight away.
+                before = value
+                text = ""
+            } else if text.isEmpty {
+                text = format(before)
+                if value != before { value = before }
+            }
+        }
         .onChange(of: value) { _, new in
+            if focused && text.isEmpty { return }
             if !focused || Double(text) != new { text = format(new) }
         }
     }

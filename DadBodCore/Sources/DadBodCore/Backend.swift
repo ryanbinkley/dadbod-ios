@@ -101,6 +101,7 @@ public final class APIClient: Backend, @unchecked Sendable {
         do {
             (data, response) = try await session.data(for: req)
         } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw BackendError(status: 0, message: "Couldn't reach DadBod's server. Check the connection and try again.")
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

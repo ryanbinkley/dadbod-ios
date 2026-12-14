@@ -86,7 +86,9 @@ final class AppModel {
     }
 
     /// Handles an error from a screen: a signed-out answer sends everyone back to sign in.
-    func handle(_ error: Error) -> String {
+    /// The message to show for an error, or nil for one not worth showing (a cancelled request).
+    func handle(_ error: Error) -> String? {
+        if error is CancellationError { return nil }
         if let e = error as? BackendError, e.isSignedOut { signedOutLocally() }
         return error.localizedDescription
     }
