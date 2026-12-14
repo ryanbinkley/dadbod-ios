@@ -1,0 +1,35 @@
+name: TestFlight status
+
+# Reports what App Store Connect did with the latest builds and which tester groups have them,
+# and adds the newest ready build to groups that don't get every build automatically.
+# Runs on Linux (cheap). Start it by hand from Actions > TestFlight status > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      fix:
+        description: Add the newest ready build to tester groups that don't have it
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths: [.github/workflows/testflight.yml, scripts/testflight_status.py]
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ask App Store Connect
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyjwt cryptography
+          export BUNDLE_ID=$(sed -n 's/^DADBOD_BUNDLE_ID *= *//p' Config/DadBod.xcconfig)
+          FIX=""
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.fix }}" = "true" ]; then FIX="--fix"; fi
+          "$RUNNER_TEMP/venv/bin/python" scripts/testflight_status.py $FIX
