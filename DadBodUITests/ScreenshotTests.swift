@@ -63,6 +63,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(addSquat.waitForExistence(timeout: 10))
         sleep(1)
         snap("04-workout")
+        XCTAssertTrue(app.buttons["Delete Smith Squat"].firstMatch.exists, "Each exercise has a delete button")
 
         addSquat.tap()
         addSquat.tap()

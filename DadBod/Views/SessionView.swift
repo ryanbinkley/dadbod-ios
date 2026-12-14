@@ -139,7 +139,8 @@ struct SessionView: View {
             finished: s.isFinished,
             onChange: { (sets: [SetEntry]) in update(position: position, sets: sets) },
             onKind: { (kind: ExerciseKind) in Task { await setKind(position: position, kind: kind) } },
-            onComplete: { scrollToNext(after: position, in: s, proxy: proxy) }
+            onComplete: { scrollToNext(after: position, in: s, proxy: proxy) },
+            onDelete: { Task { await deleteItem(position) } }
         )
         .id(position)
     }
@@ -331,8 +332,11 @@ struct ExerciseCard: View {
     var onKind: (ExerciseKind) -> Void = { _ in }
     /// Every set is ticked: time to move on to the next exercise.
     var onComplete: () -> Void = {}
+    /// Take this exercise out of the workout (shows a trash button when set).
+    var onDelete: (() -> Void)? = nil
 
     @State private var selected: Int?
+    @State private var confirmingDelete = false
 
     private var kind: ExerciseKind { item.logKind }
     /// What's logged so far; before anything is, the sets it opens with (last time's, unticked).
@@ -365,6 +369,21 @@ struct ExerciseCard: View {
                         Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
                     }
                     .accessibilityLabel("Log \(item.exercise.name) as")
+                }
+                if !finished, onDelete != nil {
+                    Button { confirmingDelete = true } label: {
+                        Image(systemName: "trash").foregroundStyle(.red.opacity(0.85))
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.leading, 6)
+                    .accessibilityLabel("Delete \(item.exercise.name)")
+                    .accessibilityIdentifier("Delete \(item.exercise.name)")
+                    .confirmationDialog("Delete \(item.exercise.name) from this workout?", isPresented: $confirmingDelete,
+                                        titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) { onDelete?() }
+                    } message: {
+                        Text("Any sets logged for it today are deleted too.")
+                    }
                 }
             }
 
