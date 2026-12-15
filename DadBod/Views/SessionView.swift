@@ -13,7 +13,6 @@ struct SessionView: View {
     @State private var personId: String?
     @State private var saving: [String: Task<Void, Never>] = [:]
     @State private var error: String?
-    @State private var addingExercise = false
     @State private var confirmDelete = false
     @State private var editingDate = false
     @State private var repeating = false
@@ -44,7 +43,7 @@ struct SessionView: View {
             WorkoutSummaryView(session: binding,
                                onSets: { (userId: String, position: Int, sets: [SetEntry]) in update(userId: userId, position: position, sets: sets) },
                                onDelete: { (position: Int) in await deleteItem(position) },
-                               onAdd: { (item: InterpretedItem) in await add(item) },
+                               onAdd: { (pick: ExercisePick) in await add(pick) },
                                onLog: { await logIt() })
                 .errorAlert($error)
         }
@@ -60,10 +59,7 @@ struct SessionView: View {
                     row(item, in: s, proxy: proxy)
                 }
                 if !s.isFinished {
-                    Button { addingExercise = true } label: {
-                        Label("Add an exercise", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
+                    addField(s, proxy: proxy)
                 }
                 footer(s)
                     .id(Self.footerId)
@@ -81,13 +77,6 @@ struct SessionView: View {
             if s.isFinished { past(s) } else { content(s) }
         }
         .toolbar { toolbar(s) }
-        .sheet(isPresented: $addingExercise) {
-            AddExerciseSheet { item in
-                addingExercise = false
-                guard let item else { return }
-                Task { await add(item) }
-            }
-        }
         .sheet(isPresented: $editingDate) {
             DateSheet(date: Day.date(s.date) ?? Date()) { date in
                 editingDate = false
@@ -350,10 +339,43 @@ struct SessionView: View {
         catch { self.error = model.handle(error) }
     }
 
-    private func add(_ item: InterpretedItem) async {
+    /// The "Add an exercise" box: type a name and press return. An empty workout starts here.
+    @ViewBuilder
+    private func addField(_ s: Session, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if s.items.isEmpty {
+                Text("Type an exercise and press return. Add the next one whenever you're ready.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            AddExerciseField(autoFocus: s.items.isEmpty) { (pick: ExercisePick) async -> Bool in
+                let ok = await add(pick)
+                if ok { scrollToNewest(proxy: proxy) }
+                return ok
+            }
+        }
+    }
+
+    /// After adding an exercise: bring its card to the top to log it.
+    private func scrollToNewest(proxy: ScrollViewProxy) {
+        guard let last = session?.items.map(\.position).max() else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(last, anchor: .top) }
+        }
+    }
+
+    /// Adds an exercise as it was picked in the box, to the working sets.
+    @discardableResult
+    private func add(_ pick: ExercisePick) async -> Bool {
         await flush()
-        do { session = try await model.backend.addItem(sessionId: sessionId, exerciseId: item.exerciseId, name: item.name, kind: item.kind, section: item.section ?? .work) }
-        catch { self.error = model.handle(error) }
+        do {
+            session = try await model.backend.addItem(sessionId: sessionId, exerciseId: pick.exerciseId, name: pick.name,
+                                                      line: pick.typed, kind: pick.kind, section: .work)
+            return true
+        } catch {
+            self.error = model.handle(error)
+            return false
+        }
     }
 
     private func delete() async {
@@ -707,14 +729,3 @@ struct DateSheet: View {
     }
 }
 
-/// Add one exercise mid-workout: type it, and it's read the same way as a workout line.
-struct AddExerciseSheet: View {
-    var done: (InterpretedItem?) -> Void
-
-    var body: some View {
-        ExerciseEditor(item: InterpretedItem(line: "Add an exercise", name: "", kind: .weight)) { item in
-            let name = item.name.trimmingCharacters(in: .whitespaces)
-            done(name.isEmpty ? nil : item)
-        }
-    }
-}

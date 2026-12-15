@@ -211,3 +211,65 @@ final class RepeatTests: XCTestCase {
         XCTAssertTrue(again.items.allSatisfy { $0.people.allSatisfy { $0.sets.isEmpty } })
     }
 }
+
+final class ExerciseMatcherTests: XCTestCase {
+    private func ex(_ name: String, aliases: [String] = [], uses: Int = 0) -> ExerciseListing {
+        ExerciseListing(id: name, name: name, kind: .weight, tags: ExerciseTags(), aliases: aliases, uses: uses)
+    }
+    private lazy var list = [
+        ex("Glute Bridge"), ex("Hip Thrust"), ex("Goblet Squat"), ex("Smith Squat"), ex("Bench Press"),
+        ex("Romanian Deadlift", aliases: ["rdl"]), ex("Push-Up"), ex("DB Curl"), ex("Plank"), ex("Single-Leg Press"),
+    ]
+
+    func testKeyMatchesTheServer() {
+        XCTAssertEqual(ExerciseMatcher.key("Courtesy Step-Ups"), "courtesy step up")
+        XCTAssertEqual(ExerciseMatcher.key("RDL 3x10"), "rdl")
+        XCTAssertEqual(ExerciseMatcher.key("Copenhagens 30s"), "copenhagen")
+        XCTAssertEqual(ExerciseMatcher.key("Hanging abs"), "hanging abs")
+        XCTAssertEqual(ExerciseMatcher.key("Banded press (light)"), "banded press")
+    }
+
+    func testExactIgnoresCasePluralsSpacesAndSetsReps() {
+        XCTAssertEqual(ExerciseMatcher.exact("glute bridges", in: list)?.name, "Glute Bridge")
+        XCTAssertEqual(ExerciseMatcher.exact("pushups", in: list)?.name, "Push-Up")
+        XCTAssertEqual(ExerciseMatcher.exact("rdl 3x10", in: list)?.name, "Romanian Deadlift", "by its nickname")
+        XCTAssertNil(ExerciseMatcher.exact("glute thrusters", in: list))
+        XCTAssertNil(ExerciseMatcher.exact("  ", in: list))
+    }
+
+    func testCloseOnesAreOfferedBeforeAddingANewOne() {
+        let thrusters = ExerciseMatcher.close(to: "glute thrusters", in: list).map(\.name)
+        XCTAssertTrue(thrusters.contains("Hip Thrust"), "\(thrusters)")
+        XCTAssertTrue(thrusters.contains("Glute Bridge"), "\(thrusters)")
+        XCTAssertEqual(ExerciseMatcher.close(to: "romainian deadlift", in: list).first?.name, "Romanian Deadlift", "a typo")
+        XCTAssertEqual(ExerciseMatcher.close(to: "bench", in: list).first?.name, "Bench Press")
+        XCTAssertEqual(ExerciseMatcher.close(to: "zercher carry", in: list), [])
+        XCTAssertLessThanOrEqual(ExerciseMatcher.close(to: "squat", in: list).count, 3)
+    }
+
+    func testSuggestionsWhileTyping() {
+        let list = self.list + [ex("Squat Jump", uses: 1), ex("Back Squat", uses: 9)]
+        XCTAssertEqual(ExerciseMatcher.suggestions(for: "squ", in: list).first?.name, "Squat Jump", "starts with what's typed")
+        XCTAssertEqual(ExerciseMatcher.suggestions(for: "squat", in: list)[1].name, "Back Squat", "then the most used")
+        XCTAssertEqual(ExerciseMatcher.suggestions(for: "", in: list), [])
+    }
+}
+
+final class EmptyWorkoutTests: XCTestCase {
+    func testAnEmptyWorkoutIsBuiltAsItGoesAndSavedWhenLogged() async throws {
+        let demo = DemoBackend(today: "2026-12-10", asUser: "jo")
+        let s = try await demo.startEmptySession(title: "Thursday, Dec 10", date: "2026-12-10", people: ["u-jo"])
+        XCTAssertTrue(s.items.isEmpty)
+        XCTAssertNil(s.workoutId)
+        let one = try await demo.addItem(sessionId: s.id, exerciseId: nil, name: "Glute Thrusters", line: "glute thrusters", kind: nil, section: .work)
+        XCTAssertEqual(one.items.map(\.exercise.name), ["Glute Thrusters"])
+        try await demo.putSets(sessionId: s.id, userId: "u-jo", position: 0, sets: [SetEntry(weight: 95, reps: 10)])
+        let done = try await demo.finish(sessionId: s.id)
+        let workoutId = try XCTUnwrap(done.workoutId, "logging it saves it as a workout")
+        let w = try await demo.workout(id: workoutId)
+        XCTAssertEqual(w.title, "Thursday, Dec 10")
+        XCTAssertEqual(w.items.map(\.exercise.name), ["Glute Thrusters"])
+        let saved = try await demo.workouts()
+        XCTAssertTrue(saved.contains { $0.id == workoutId })
+    }
+}

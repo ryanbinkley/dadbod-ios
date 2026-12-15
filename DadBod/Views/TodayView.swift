@@ -8,6 +8,8 @@ struct TodayView: View {
     @State private var sessions: [SessionSummary] = []
     @State private var personId: String?
     @State private var writing = false
+    @State private var choosingPeople = false
+    @State private var starting = false
     @State private var loading = false
     @State private var error: String?
 
@@ -25,6 +27,17 @@ struct TodayView: View {
                         }
                         .buttonStyle(GoldButtonStyle(height: 62))
                         .accessibilityIdentifier("Home start")
+
+                        Button { startEmpty() } label: {
+                            Label {
+                                Text(starting ? "Starting…" : "Start an empty workout")
+                            } icon: {
+                                Image(systemName: "plus.circle").foregroundStyle(Theme.gold)
+                            }
+                        }
+                        .buttonStyle(DarkGoldButtonStyle(height: 58))
+                        .disabled(starting)
+                        .accessibilityIdentifier("Start empty workout")
 
                         Button { model.tab = .workouts } label: {
                             Label {
@@ -74,6 +87,15 @@ struct TodayView: View {
                     writing = false
                     if let sessionId { path.append(Route.session(sessionId)) }
                 }
+            }
+            .sheet(isPresented: $choosingPeople) {
+                StartEmptySheet { (people: [String], date: Date) in
+                    choosingPeople = false
+                    Task { await startEmpty(people: people, date: date) }
+                } cancel: {
+                    choosingPeople = false
+                }
+                .presentationDetents([.medium, .large])
             }
             .errorAlert($error)
         }
@@ -170,6 +192,26 @@ struct TodayView: View {
         } catch { self.error = model.handle(error) }
     }
 
+    /// An empty workout to build as it goes. Just me: straight in. A trainer: say who first.
+    private func startEmpty() {
+        guard let me else { return }
+        if me.people.count > 1 {
+            choosingPeople = true
+        } else {
+            Task { await startEmpty(people: [me.user.id], date: Date()) }
+        }
+    }
+
+    private func startEmpty(people: [String], date: Date) async {
+        starting = true
+        defer { starting = false }
+        do {
+            let s = try await model.backend.startEmptySession(title: ReviewWorkoutView.dateTitle(date), date: Day.string(date), people: people)
+            model.changes += 1
+            path.append(Route.session(s.id))
+        } catch { self.error = model.handle(error) }
+    }
+
     private func load() async {
         guard !person.isEmpty else { return }
         loading = true
@@ -190,5 +232,62 @@ struct TodayView: View {
         if model.live == nil, let open = sessions.first(where: { $0.finishedAt == nil }) {
             model.live = .init(id: open.id, title: open.title)
         }
+    }
+}
+
+/// Who's in an empty workout, and which day: for a trainer starting one.
+struct StartEmptySheet: View {
+    var done: (_ people: [String], _ date: Date) -> Void
+    var cancel: () -> Void
+
+    @Environment(AppModel.self) private var model
+    @State private var people: Set<String> = []
+    @State private var date = Date()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let me = model.me {
+                    Section("Who") {
+                        ForEach(me.people) { (p: Person) in
+                            personRow(p, me: me)
+                        }
+                    }
+                    Section {
+                        DatePicker("Date", selection: $date, in: ...Date().addingTimeInterval(86400), displayedComponents: .date)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button("Start workout") { done(order, date) }
+                    .buttonStyle(GoldButtonStyle())
+                    .disabled(people.isEmpty)
+                    .accessibilityIdentifier("Start empty")
+                    .padding(.horizontal).padding(.vertical, 8)
+                    .background(.bar)
+            }
+            .navigationTitle("Empty workout")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
+            }
+            .onAppear { if people.isEmpty, let id = model.me?.user.id { people = [id] } }
+        }
+    }
+
+    /// In the same order as everywhere else: me first, then clients.
+    private var order: [String] { (model.me?.people ?? []).map(\.id).filter { people.contains($0) } }
+
+    private func personRow(_ p: Person, me: Me) -> some View {
+        Button {
+            if people.contains(p.id) { people.remove(p.id) } else { people.insert(p.id) }
+        } label: {
+            HStack {
+                Text(p.id == me.user.id ? "Me" : p.displayName)
+                Spacer()
+                if people.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+        }
+        .tint(.primary)
     }
 }

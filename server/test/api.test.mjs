@@ -301,3 +301,31 @@ test("finishing logs only what was done", async () => {
   assert.deepEqual(done.items.map((i) => i.exercise.name), ["Goblet Squat"], "only what was done is kept");
   assert.equal(done.items[0].people[0].sets.length, 1, "unticked sets are dropped");
 });
+
+test("an empty workout built as it goes is saved as a workout when it's logged", async () => {
+  const bo = await signIn("Bo");
+  const s = (await call(bo.token, "POST", "/sessions", { title: "Tuesday, Dec 15", date: "2026-12-15" })).data;
+  assert.equal(s.workoutId, null);
+  assert.deepEqual(s.items, []);
+  assert.equal(s.title, "Tuesday, Dec 15");
+
+  // A new exercise with no kind gets a guess from its name.
+  const a = (await call(bo.token, "POST", `/sessions/${s.id}/items`, { name: "glute thrusters", section: "work" })).data;
+  assert.equal(a.items[0].exercise.name, "Glute Thrusters");
+  // Matched by hand to an existing exercise: the typed name is remembered as its nickname.
+  const plank = (await call(bo.token, "POST", `/sessions/${s.id}/items`, { name: "Plank", kind: "timed" })).data.items[1].exercise;
+  await call(bo.token, "POST", `/sessions/${s.id}/items`, { exerciseId: plank.id, line: "front hold", name: "Plank" });
+  const read = (await call(bo.token, "POST", "/interpret", { text: "front hold" })).data.items[0];
+  assert.equal(read.exerciseId, plank.id, "the typed name is now a nickname");
+
+  const put = (position, sets) => call(bo.token, "PUT", `/sessions/${s.id}/sets`, { userId: bo.user.id, position, sets });
+  await put(0, [{ weight: 40, reps: 10 }]);
+  await put(2, [{ seconds: 45 }]);
+  const done = (await call(bo.token, "POST", `/sessions/${s.id}/finish`)).data;
+  assert.ok(done.workoutId, "logging it makes it a workout");
+  const w = (await call(bo.token, "GET", `/workouts/${done.workoutId}`)).data;
+  assert.equal(w.title, "Tuesday, Dec 15");
+  assert.deepEqual(w.items.map((i) => i.exercise.name), ["Glute Thrusters", "Plank"]);
+  const list = (await call(bo.token, "GET", "/workouts")).data;
+  assert.ok(list.some((x) => x.id === done.workoutId), "it's in Workouts, ready to do again");
+});

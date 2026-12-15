@@ -36,7 +36,11 @@ public protocol Backend: Sendable {
     /// Does a past workout again on `date`, with the same people unless others are given.
     func repeatSession(sessionId: String, date: String, people: [String]?) async throws -> Session
     func putSets(sessionId: String, userId: String, position: Int, sets: [SetEntry]) async throws
-    func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session
+    /// A workout with nothing in it yet, built as it goes. Logging it saves it as a workout.
+    func startEmptySession(title: String, date: String, people: [String]) async throws -> Session
+    /// Adds an exercise to a session. `line` is what was typed when it differs from the exercise's name
+    /// (remembered as a nickname); a nil kind lets the server guess one for a new exercise.
+    func addItem(sessionId: String, exerciseId: String?, name: String, line: String?, kind: ExerciseKind?, section: WorkoutSection) async throws -> Session
     /// Switches how one line of a session is logged; nil goes back to the exercise's usual kind.
     func setLineKind(sessionId: String, position: Int, kind: ExerciseKind?) async throws -> Session
     /// Logs the workout as done: exercises nobody did and sets left unticked are dropped.
@@ -202,9 +206,13 @@ public final class APIClient: Backend, @unchecked Sendable {
         struct B: Encodable { var userId: String; var position: Int; var sets: [SetUpload] }
         let _: OK = try await send("PUT", "sessions/\(sessionId)/sets", body: B(userId: userId, position: position, sets: sets.map(\.upload)))
     }
-    public func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session {
-        struct B: Encodable { var exerciseId: String?; var name: String; var kind: ExerciseKind; var section: WorkoutSection }
-        return try await send("POST", "sessions/\(sessionId)/items", body: B(exerciseId: exerciseId, name: name, kind: kind, section: section))
+    public func startEmptySession(title: String, date: String, people: [String]) async throws -> Session {
+        struct B: Encodable { var title: String; var date: String; var people: [String] }
+        return try await send("POST", "sessions", body: B(title: title, date: date, people: people))
+    }
+    public func addItem(sessionId: String, exerciseId: String?, name: String, line: String?, kind: ExerciseKind?, section: WorkoutSection) async throws -> Session {
+        struct B: Encodable { var exerciseId: String?; var name: String; var line: String?; var kind: ExerciseKind?; var section: WorkoutSection }
+        return try await send("POST", "sessions/\(sessionId)/items", body: B(exerciseId: exerciseId, name: name, line: line, kind: kind, section: section))
     }
     public func finish(sessionId: String) async throws -> Session { try await send("POST", "sessions/\(sessionId)/finish") }
     public func deleteItem(sessionId: String, position: Int) async throws -> Session {
@@ -223,5 +231,12 @@ public final class APIClient: Backend, @unchecked Sendable {
     public func progress(userId: String) async throws -> [ProgressEntry] { try await send("GET", "progress", query: ["user": userId]) }
     public func history(userId: String, exerciseId: String) async throws -> ExerciseHistory {
         try await send("GET", "progress/\(exerciseId)", query: ["user": userId])
+    }
+}
+
+public extension Backend {
+    /// Adds an exercise as written in a workout: no nickname to remember, a known kind.
+    func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session {
+        try await addItem(sessionId: sessionId, exerciseId: exerciseId, name: name, line: nil, kind: kind, section: section)
     }
 }

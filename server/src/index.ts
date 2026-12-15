@@ -5,7 +5,7 @@ import { authenticate, inviteCode, issueToken, sha256, verifyAppleToken } from "
 import type { Env } from "./env";
 import { type Exercise, interpret } from "./interpret";
 import { dailyPoints, type SetRow, shiftDate, summarize } from "./strength";
-import { KINDS, type Kind, normalize, TAG_COLUMNS, type TagName, TAGS, tagValue, titleCase } from "./text";
+import { guessKind, KINDS, type Kind, normalize, TAG_COLUMNS, type TagName, TAGS, tagValue, titleCase } from "./text";
 
 /** 'warmup' for the warm-up part of a workout; null for the working sets. */
 const sectionOf = (v: unknown): "warmup" | null => (v === "warmup" ? "warmup" : null);
@@ -94,7 +94,8 @@ async function exerciseFor(env: Env, userId: string, item: { exerciseId?: string
     return ex;
   }
   const name = titleCase(str(item.name, "Exercise name", 80));
-  const kind = (KINDS as string[]).includes(item.kind ?? "") ? (item.kind as Kind) : "weight";
+  // No kind given (a name typed into a workout): a best guess from the name, fixable later.
+  const kind = (KINDS as string[]).includes(item.kind ?? "") ? (item.kind as Kind) : guessKind(name);
   const existing = await env.DB.prepare("SELECT id, name, kind FROM exercises WHERE lower(name) = lower(?)").bind(name).first<Exercise>();
   if (existing) return existing;
   const ex: Exercise = { id: newId(), name, kind };
@@ -205,6 +206,7 @@ async function repeatSession(env: Env, userId: string, fromId: string, b: { date
 }
 
 async function startSession(env: Env, userId: string, b: { workoutId?: string; date?: string; people?: string[]; title?: string }) {
+  if (!b.workoutId) return startEmptySession(env, userId, b);
   const workoutId = str(b.workoutId, "workoutId", 64);
   await canUseWorkout(env, userId, workoutId);
   const date = isDate(b.date) ? b.date : today();
@@ -318,6 +320,45 @@ async function putSets(env: Env, me: string, sessionId: string, b: { userId?: st
   return { ok: true };
 }
 
+/**
+ * A workout with no exercises yet, built as it goes. It has no saved workout behind it until it's
+ * logged, when it becomes one (see the finish route), so it can be done again like any other.
+ */
+async function startEmptySession(env: Env, userId: string, b: { date?: string; people?: string[]; title?: string }) {
+  const date = isDate(b.date) ? b.date : today();
+  const people = [...new Set(Array.isArray(b.people) && b.people.length ? b.people : [userId])].slice(0, 20);
+  for (const p of people) await mustSee(env, userId, p);
+  const id = newId();
+  const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 80) : "Workout";
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO sessions (id, workout_id, title, date, created_by, created_at) VALUES (?, NULL, ?, ?, ?, ?)")
+      .bind(id, title, date, userId, now()),
+    ...people.map((p) => env.DB.prepare("INSERT INTO session_people (session_id, user_id) VALUES (?, ?)").bind(id, p)),
+  ]);
+  return sessionJson(env, id);
+}
+
+/** Saves a workout that was built as it went (no workout behind it) as a workout, to do again. */
+async function saveAsWorkout(env: Env, userId: string, sessionId: string) {
+  const s = await env.DB.prepare("SELECT workout_id, title, created_by FROM sessions WHERE id = ?")
+    .bind(sessionId).first<{ workout_id: string | null; title: string; created_by: string | null }>();
+  if (!s || s.workout_id) return;
+  const { results: items } = await env.DB.prepare(
+    "SELECT exercise_id, line, prescription, kind, section FROM session_items WHERE session_id = ? ORDER BY (section IS NULL), position",
+  ).bind(sessionId).all<{ exercise_id: string; line: string; prescription: string | null; kind: string | null; section: string | null }>();
+  if (items.length === 0) return;
+  const id = newId();
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO workouts (id, author_id, title, text, saved, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)")
+      .bind(id, s.created_by ?? userId, s.title, items.map((i) => i.line).join("\n"), t, t),
+    ...items.map((i, n) => env.DB.prepare(
+      "INSERT INTO workout_items (workout_id, position, exercise_id, line, prescription, kind, section) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, n, i.exercise_id, i.line, i.prescription, i.kind, i.section)),
+    env.DB.prepare("UPDATE sessions SET workout_id = ? WHERE id = ?").bind(id, sessionId),
+  ]);
+}
+
 async function addSessionItem(env: Env, me: string, sessionId: string, b: ItemIn) {
   await sessionAccess(env, me, sessionId);
   const ex = await exerciseFor(env, me, b);
@@ -327,6 +368,8 @@ async function addSessionItem(env: Env, me: string, sessionId: string, b: ItemIn
   await env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription, kind, section) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .bind(sessionId, row?.next ?? 0, ex.id, line, typeof b.prescription === "string" ? b.prescription.slice(0, 40) : null,
       wanted && wanted !== ex.kind ? wanted : null, sectionOf(b.section)).run();
+  // Typed as something else and matched by hand ("glute thrusters" is Hip Thrust): remember it.
+  if (b.exerciseId && normalize(line) !== normalize(ex.name)) await remember(env, line, ex.id);
   return sessionJson(env, sessionId);
 }
 
@@ -624,6 +667,7 @@ route("POST", "/sessions/:id/finish", async (_r, env, p, u) => {
     ).bind(p[0]),
     env.DB.prepare("UPDATE sessions SET finished_at = COALESCE(finished_at, ?) WHERE id = ?").bind(now(), p[0]),
   ]);
+  await saveAsWorkout(env, u, p[0]);
   return sessionJson(env, p[0]);
 });
 /** Takes an exercise off a session, with everyone's sets for it. */

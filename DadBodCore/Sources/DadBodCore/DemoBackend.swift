@@ -246,9 +246,18 @@ public actor DemoBackend: Backend {
             sets.append(StoredSet(sessionId: sessionId, userId: userId, position: position, exerciseId: item.exercise.id, date: s.date, set: e))
         }
     }
-    public func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session {
+    public func startEmptySession(title: String, date: String, people ids: [String]) async throws -> Session {
+        let s = Session(id: nextId("s"), workoutId: nil, title: title.isEmpty ? "Workout" : title, date: date, createdBy: meId,
+                        createdAt: date + "T20:00:00Z", finishedAt: nil, people: ids.compactMap { people[$0] }, items: [])
+        sessionStore[s.id] = s
+        return try await session(id: s.id)
+    }
+    public func addItem(sessionId: String, exerciseId: String?, name: String, line: String?, kind wanted: ExerciseKind?, section: WorkoutSection) async throws -> Session {
         var s = try await session(id: sessionId)
-        let ex = exerciseId.flatMap { id in exerciseList.first { $0.id == id } } ?? Exercise(id: nextId("e"), name: name, kind: kind)
+        let known = exerciseId.flatMap { id in exerciseList.first { $0.id == id } }
+            ?? exerciseList.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        let kind = wanted ?? known?.kind ?? .weight
+        let ex = known ?? Exercise(id: nextId("e"), name: name, kind: kind)
         if !exerciseList.contains(ex) { exerciseList.append(ex) }
         s.items.append(SessionItem(position: (s.items.map(\.position).max() ?? -1) + 1, line: ex.name, prescription: nil, exercise: ex, people: [],
                                    kind: kind != ex.kind ? kind : nil, section: section))
@@ -261,6 +270,17 @@ public actor DemoBackend: Backend {
         let kept = Set(sets.filter { $0.sessionId == sessionId }.map(\.position))
         s.items = s.items.filter { kept.contains($0.position) }.map { var i = $0; i.people = []; return i }
         s.finishedAt = today + "T21:00:00Z"
+        // Built as it went: logging it saves it as a workout, to do again.
+        if s.workoutId == nil, !s.items.isEmpty {
+            let order = s.items.filter(\.isWarmup) + s.items.filter { !$0.isWarmup }
+            let w = Workout(id: nextId("w"), title: s.title, text: order.map(\.line).joined(separator: "\n"), saved: true,
+                            author: people[meId]!, createdAt: today, updatedAt: today + "T23:59:00Z",
+                            items: order.enumerated().map { n, i in
+                                WorkoutItem(position: n, line: i.line, prescription: i.prescription, exercise: i.exercise, kind: i.kind, section: i.section)
+                            })
+            workoutStore[w.id] = w
+            s.workoutId = w.id
+        }
         sessionStore[sessionId] = s
         return try await session(id: sessionId)
     }

@@ -8,13 +8,12 @@ struct WorkoutSummaryView: View {
     @Binding var session: Session
     var onSets: (_ userId: String, _ position: Int, _ sets: [SetEntry]) -> Void
     var onDelete: (_ position: Int) async -> Void
-    var onAdd: (_ item: InterpretedItem) async -> Void
+    var onAdd: (_ pick: ExercisePick) async -> Bool
     var onLog: () async -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var editing: Int?
-    @State private var adding = false
     @State private var logging = false
     @State private var confirmDelete: SessionItem?
 
@@ -55,8 +54,9 @@ struct WorkoutSummaryView: View {
                                 Button(role: .destructive) { confirmDelete = item } label: { Label("Delete", systemImage: "trash") }
                             }
                     }
-                    Button { adding = true } label: { Label("Add an exercise", systemImage: "plus.circle") }
-                        .accessibilityIdentifier("Summary add exercise")
+                    AddExerciseField { (pick: ExercisePick) async -> Bool in await addThenEdit(pick) }
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
                 } header: {
                     ScoreboardHeader(title: "Results")
                 } footer: {
@@ -94,18 +94,6 @@ struct WorkoutSummaryView: View {
             .navigationDestination(item: $editing) { position in
                 SummaryItemEditor(session: $session, position: position, onSets: onSets)
             }
-            .sheet(isPresented: $adding) {
-                AddExerciseSheet { item in
-                    adding = false
-                    guard let item else { return }
-                    Task {
-                        let before = Set(session.items.map(\.position))
-                        await onAdd(item)
-                        // Open the new one straight away to fill in its sets.
-                        editing = session.items.map(\.position).first { !before.contains($0) }
-                    }
-                }
-            }
             .confirmationDialog("Delete \(confirmDelete?.exercise.name ?? "this exercise") and its sets?",
                                 isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                                 titleVisibility: .visible) {
@@ -115,6 +103,14 @@ struct WorkoutSummaryView: View {
             }
         }
         .interactiveDismissDisabled(logging)
+    }
+
+    /// Adds an exercise, then opens it straight away to fill in its sets.
+    private func addThenEdit(_ pick: ExercisePick) async -> Bool {
+        let before = Set(session.items.map(\.position))
+        guard await onAdd(pick) else { return false }
+        editing = session.items.map(\.position).first { !before.contains($0) }
+        return true
     }
 
 }

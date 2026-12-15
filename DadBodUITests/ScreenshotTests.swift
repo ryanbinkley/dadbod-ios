@@ -99,6 +99,25 @@ final class ScreenshotTests: XCTestCase {
         logIt.tap()
         XCTAssertTrue(app.buttons["Home start"].firstMatch.waitForExistence(timeout: 10))
 
+        // An empty workout, built as it goes: type an exercise into the box. A name close to one
+        // already in the list asks whether it's the same exercise or a new one.
+        app.buttons["Start empty workout"].firstMatch.tap()
+        let startEmpty = app.buttons["Start empty"].firstMatch // Jo trains people, so says who first
+        XCTAssertTrue(startEmpty.waitForExistence(timeout: 5))
+        startEmpty.tap()
+        let box = app.textFields["Add exercise field"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        box.tap()
+        box.typeText("copenhagen hold\n")
+        let same = app.buttons["Same as Copenhagen Plank"].firstMatch
+        XCTAssertTrue(same.waitForExistence(timeout: 5), "a close name asks whether it's the same exercise")
+        sleep(1)
+        snap("06c-same-or-new")
+        same.tap()
+        XCTAssertTrue(app.buttons["Delete Copenhagen Plank"].firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        snap("06d-empty-workout")
+
         // Progress: Ryan's lifts.
         app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(app.navigationBars["Progress"].waitForExistence(timeout: 5))
