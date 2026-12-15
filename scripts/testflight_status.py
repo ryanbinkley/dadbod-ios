@@ -28,7 +28,7 @@ def token() -> str:
 TOKEN = token()
 
 
-def call(method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
+def call(method: str, path: str, params: dict | None = None, body: dict | None = None, quiet: bool = False) -> dict:
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
@@ -38,8 +38,13 @@ def call(method: str, path: str, params: dict | None = None, body: dict | None =
             text = r.read()
             return json.loads(text) if text else {}
     except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:600]
-        print(f"::error::{method} {path} answered HTTP {e.code}: {detail}")
+        detail = e.read().decode(errors="replace")
+        if quiet:  # the log is public: only Apple's error codes, never details that could name a tester
+            try:
+                detail = ", ".join(x.get("code", "?") for x in json.loads(detail).get("errors", []))
+            except ValueError:
+                detail = ""
+        print(f"::error::{method} {path} answered HTTP {e.code}: {detail[:600]}")
         raise
 
 
@@ -89,6 +94,7 @@ def main() -> None:
               f" testers={len(testers)} ({states}),"
               f" latest builds in it={[x['attributes']['version'] for x in in_group]}")
         g["builds"] = {x["id"] for x in in_group}
+        g["testers"] = testers
 
     if not fix:
         return
@@ -114,6 +120,28 @@ def main() -> None:
                 print(f"Sent build {ready['attributes']['version']} to Apple's beta review (needed for external testers).")
             except urllib.error.HTTPError:
                 print("::warning::Couldn't send it to beta review; it may already be in review or approved.")
+
+    # Testers added to an external group before Apple approved any build in it weren't sent an
+    # invite: send it once one is approved.
+    approved = {b["id"] for b, _, beta in rows
+                if beta.get("externalBuildState") in ("BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING")}
+    for g in groups:
+        if g["attributes"]["isInternalGroup"] or not (g["builds"] & approved):
+            continue
+        sent = 0
+        for t in g["testers"]:
+            if t["attributes"].get("state") != "NOT_INVITED":
+                continue
+            try:
+                call("POST", "betaTesterInvitations", quiet=True, body={"data": {
+                    "type": "betaTesterInvitations",
+                    "relationships": {"app": {"data": {"type": "apps", "id": app}},
+                                      "betaTester": {"data": {"type": "betaTesters", "id": t["id"]}}}}})
+                sent += 1
+            except urllib.error.HTTPError:
+                print("::warning::Couldn't send a TestFlight invite.")
+        if sent:
+            print(f"Sent {sent} TestFlight invite(s) for {g['attributes']['name']}.")
 
 
 if __name__ == "__main__":
