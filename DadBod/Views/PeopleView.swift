@@ -59,7 +59,7 @@ struct PeopleView: View {
                 Button("Link") { Task { await accept() } }
                 Button("Cancel", role: .cancel) { code = "" }
             } message: {
-                Text("The six-letter code your trainer or client sent you.")
+                Text("The 6-character code (letters and numbers) your trainer or client sent you.")
             }
             .confirmationDialog("Delete your DadBod account? Your lifts can't be brought back.", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) {
