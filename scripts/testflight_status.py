@@ -81,6 +81,27 @@ def main() -> None:
               f" expired={a['expired']} encryption={a.get('usesNonExemptEncryption')}"
               f" internal={beta.get('internalBuildState')} external={beta.get('externalBuildState')}")
 
+    # Who's on the App Store Connect team, by role only (the log is public: no names or emails).
+    # Internal testers must be members with the Marketing role or higher who can see this app.
+    print("== App Store Connect team (roles only)")
+    try:
+        fields = "roles,allAppsVisible,provisioningAllowed"
+        for kind, label in (("users", "member"), ("userInvitations", "pending invite")):
+            rows_ = call("GET", kind, {"limit": "50", f"fields[{kind}]": fields + (",expirationDate" if kind == "userInvitations" else "")},
+                         quiet=True)["data"]
+            for u in rows_:
+                a = u["attributes"]
+                sees = "all apps" if a.get("allAppsVisible") else (
+                    "this app" if any(x["id"] == app for x in call("GET", f"{kind}/{u['id']}/relationships/visibleApps",
+                                                                     {"limit": "200"}, quiet=True)["data"])
+                    else "NOT this app")
+                extra = f" expires={a.get('expirationDate')}" if kind == "userInvitations" else ""
+                print(f"{label}: roles={a.get('roles')} sees={sees}{extra}")
+            if not rows_:
+                print(f"no {label}s")
+    except urllib.error.HTTPError:
+        print("::warning::Couldn't read the team (the API key may need the Admin role).")
+
     groups = get("betaGroups", **{"filter[app]": app, "limit": "50",
                                   "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds"})["data"]
     print("== Tester groups")
