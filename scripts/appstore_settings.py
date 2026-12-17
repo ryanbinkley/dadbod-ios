@@ -15,12 +15,12 @@ V2 = "https://api.appstoreconnect.apple.com/v2/"
 
 # Questions answered with a level, and yes/no questions. Only the ones App Store Connect lists for
 # this app are sent, so new or retired questions don't break it.
-LEVELS = ["alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons",
+LEVELS = ["alcoholTobaccoOrDrugUseOrReferences", "contests", "datingAndRelationships", "gamblingSimulated", "gunsOrOtherWeapons",
           "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation",
           "profanityOrCrudeHumor", "sexualContentGraphicAndNudity", "sexualContentOrNudity",
           "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic"]
 YES_NO = ["gambling", "unrestrictedWebAccess", "lootBox", "messagingAndChat", "parentalControls",
-          "ageAssurance", "userGeneratedContent", "advertising", "healthOrWellnessTopics", "seventeenPlus"]
+          "ageAssurance", "userGeneratedContent", "advertising", "healthOrWellnessTopics", "seventeenPlus", "socialMedia", "sharedLocation"]
 
 
 def send(method: str, url: str, body: dict) -> tuple[int, dict]:
