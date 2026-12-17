@@ -3,6 +3,8 @@
   --age-rating   None / No to every age rating question (a workout log: no chat, web browsing,
                  ads, gambling, mature themes or medical advice).
   --pricing      Free, available in every country and in new ones as Apple adds them.
+  --content-rights  No third-party content.
+  COPYRIGHT=...  (environment) the copyright line on the version being prepared.
 
 Reads ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and BUNDLE_ID from the environment. Prints only states.
 """
@@ -141,6 +143,24 @@ def main() -> None:
         age_rating(app_id)
     if "--pricing" in sys.argv:
         pricing(app_id)
+    if "--content-rights" in sys.argv:
+        status, answer = send("PATCH", asc.API + f"apps/{app_id}", {"data": {"type": "apps", "id": app_id, "attributes": {
+            "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}}})
+        print("Content rights: no third-party content" if status < 300 else
+              f"::warning::Content rights not saved: HTTP {status} {', '.join(e.get('code', '?') for e in answer.get('errors', []))}")
+    copyright_line = os.environ.get("COPYRIGHT", "").strip()
+    if copyright_line:
+        versions = get(f"apps/{app_id}/appStoreVersions", limit="10", **{"filter[platform]": "IOS",
+                       "fields[appStoreVersions]": "appStoreState"})["data"]
+        open_ = [v for v in versions if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED",
+                                                                              "REJECTED", "METADATA_REJECTED")]
+        if not open_:
+            print("::warning::No version open for editing; copyright not set.")
+        else:
+            status, answer = send("PATCH", asc.API + f"appStoreVersions/{open_[0]['id']}", {"data": {
+                "type": "appStoreVersions", "id": open_[0]["id"], "attributes": {"copyright": copyright_line}}})
+            print("Copyright: set" if status < 300 else
+                  f"::warning::Copyright not saved: HTTP {status} {', '.join(e.get('code', '?') for e in answer.get('errors', []))}")
 
 
 if __name__ == "__main__":

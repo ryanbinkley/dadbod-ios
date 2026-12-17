@@ -18,6 +18,14 @@ on:
         description: Make it free in every country
         type: boolean
         default: false
+      content_rights:
+        description: Answer "no third-party content"
+        type: boolean
+        default: false
+      copyright:
+        description: Copyright line (it's shown on the App Store), e.g. "2026 Your Name"
+        type: string
+        default: ""
 
 jobs:
   listing:
@@ -47,9 +55,12 @@ jobs:
           export SHOTS="$RUNNER_TEMP/shots/main"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_listing.py
       - name: Answer the agreed questions
-        if: inputs.age_rating || inputs.pricing
+        if: inputs.age_rating || inputs.pricing || inputs.content_rights || inputs.copyright != ''
+        env:
+          COPYRIGHT: ${{ inputs.copyright }}
         run: |
           FLAGS=""
           [ "${{ inputs.age_rating }}" = "true" ] && FLAGS="$FLAGS --age-rating"
           [ "${{ inputs.pricing }}" = "true" ] && FLAGS="$FLAGS --pricing"
+          [ "${{ inputs.content_rights }}" = "true" ] && FLAGS="$FLAGS --content-rights"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_settings.py $FLAGS
