@@ -10,3 +10,5 @@ screenshots/
 # Never commit keys
 *.p8
 .dev.vars
+# Scratch list written by the Codex audit workflow
+.codex-audit/
