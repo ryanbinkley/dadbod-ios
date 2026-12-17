@@ -6,6 +6,7 @@
   --content-rights  No third-party content.
   --no-china     Not sold in China mainland (which asks for a security assessment and an AI filing).
   --submit       Sends the prepared version to App Review (only when the person says so).
+  --status       Says where each App Store version and review submission stands (changes nothing).
   COPYRIGHT=...  (environment) the copyright line on the version being prepared.
 
 Reads ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and BUNDLE_ID from the environment. Prints only states.
@@ -238,6 +239,16 @@ def main() -> None:
 
     if "--submit" in sys.argv:
         submit(app_id)
+    if "--status" in sys.argv:
+        versions = get(f"apps/{app_id}/appStoreVersions", limit="5", **{"filter[platform]": "IOS",
+                       "fields[appStoreVersions]": "versionString,appStoreState,releaseType"})["data"]
+        for v in versions:
+            a = v["attributes"]
+            print(f"Version {a['versionString']}: {a['appStoreState']} (release: {a.get('releaseType')})")
+        subs = get("reviewSubmissions", **{"filter[app]": app_id, "limit": "5",
+                                           "fields[reviewSubmissions]": "state,submittedDate"})["data"]
+        for r in subs:
+            print(f"Review submission: {r['attributes'].get('state')} (sent {r['attributes'].get('submittedDate')})")
 
 
 if __name__ == "__main__":

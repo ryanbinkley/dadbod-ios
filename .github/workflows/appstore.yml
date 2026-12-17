@@ -34,6 +34,10 @@ on:
         description: Submit the prepared version to App Review
         type: boolean
         default: false
+      status:
+        description: Just say where the App Store version and review stand
+        type: boolean
+        default: false
 
 jobs:
   listing:
@@ -63,7 +67,7 @@ jobs:
           export SHOTS="$RUNNER_TEMP/shots/main"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_listing.py
       - name: Answer the agreed questions
-        if: inputs.age_rating || inputs.pricing || inputs.content_rights || inputs.copyright != '' || inputs.no_china || inputs.submit
+        if: inputs.age_rating || inputs.pricing || inputs.content_rights || inputs.copyright != '' || inputs.no_china || inputs.submit || inputs.status
         env:
           COPYRIGHT: ${{ inputs.copyright }}
         run: |
@@ -73,4 +77,5 @@ jobs:
           [ "${{ inputs.content_rights }}" = "true" ] && FLAGS="$FLAGS --content-rights"
           [ "${{ inputs.no_china }}" = "true" ] && FLAGS="$FLAGS --no-china"
           [ "${{ inputs.submit }}" = "true" ] && FLAGS="$FLAGS --submit"
+          [ "${{ inputs.status }}" = "true" ] && FLAGS="$FLAGS --status"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_settings.py $FLAGS
