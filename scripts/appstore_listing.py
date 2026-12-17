@@ -198,7 +198,11 @@ def main() -> None:
                 raise
             detail = None
         review = {"notes": REVIEW_NOTES, "demoAccountRequired": False}
+        if detail and all(detail["attributes"].get(k) == v for k, v in review.items()):
+            print("Review notes: already set (sign-in not required)")
+            return
         if detail:
+            # Apple wants the contact details sent along with any change here.
             patch("appStoreReviewDetails", detail["id"], review)
         else:
             call("POST", "appStoreReviewDetails", quiet=True, body={"data": {
