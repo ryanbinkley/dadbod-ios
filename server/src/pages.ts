@@ -1,6 +1,5 @@
 // The two public web pages the App Store listing links to: the privacy policy and support.
-// Plain HTML in DadBod's black and gold. The contact address is the SUPPORT_EMAIL Worker secret,
-// so it isn't written into this (public) code.
+// Plain HTML in DadBod's black and gold.
 
 import type { Env } from "./env";
 
@@ -10,11 +9,13 @@ function escape(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
+// The address on the pages unless the SUPPORT_EMAIL secret says otherwise. Written in two parts so
+// it isn't picked up as easily by bots that collect addresses from code.
+const DEFAULT_EMAIL = ["ryanbinkley", "gmail.com"].join("@");
+
 function contact(env: Env): string {
-  const email = (env.SUPPORT_EMAIL ?? "").trim();
-  return email
-    ? `<a href="mailto:${escape(email)}">${escape(email)}</a>`
-    : "the email address on DadBod's App Store page";
+  const email = (env.SUPPORT_EMAIL ?? "").trim() || DEFAULT_EMAIL;
+  return `<a href="mailto:${escape(email)}">${escape(email)}</a>`;
 }
 
 function page(title: string, body: string): Response {
