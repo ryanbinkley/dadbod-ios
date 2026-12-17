@@ -91,10 +91,19 @@ jobs:
           echo "Using simulator $UDID"
           UDID=${UDID%% *}
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Start it with a tidy status bar
+        # Only for nicer screenshots: if the simulator is slow to start, the test starts it instead.
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          UDID=${{ steps.sim.outputs.udid }}
           xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          for i in $(seq 1 60); do
+            xcrun simctl list devices | grep "$UDID" | grep -q Booted && break
+            sleep 5
+          done
           xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
-            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
       - name: Build and run the UI test
         env:
           TEST_RUNNER_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
