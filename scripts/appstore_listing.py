@@ -38,7 +38,9 @@ PRIVATE BY DEFAULT
 Sign in with Apple. No ads, no tracking. Delete your account any time from the app."""
 KEYWORDS = ["workout", "lifting", "gym", "log", "tracker", "strength", "weights", "training", "trainer",
             "reps", "sets", "1rm", "fitness", "coach", "barbell"]
-REVIEW_NOTES = """Sign in with Apple. Any Apple Account works, so no demo account is needed.
+REVIEW_NOTES = """This app is intended for unlisted distribution: it's a workout log for a small group (the developer, his trainer and a few training partners), and an unlisted distribution request is being sent for it.
+
+Sign in with Apple. Any Apple Account works, so no demo account is needed.
 
 After signing in, tap "Start an empty workout", type an exercise such as "bench press" into the "Add an exercise" box and press return. Enter a weight and reps, then tap "Log it".
 
