@@ -44,6 +44,7 @@ def age_rating(app_id: str) -> None:
                  not in ("READY_FOR_DISTRIBUTION", "READY_FOR_SALE")), infos[0])
     decl = get(f"appInfos/{info['id']}/ageRatingDeclaration")["data"]
     known = decl["attributes"].keys()
+    print(f"Age rating questions App Store Connect lists: {sorted(known)}")
     attrs = {k: "NONE" for k in LEVELS if k in known}
     attrs.update({k: False for k in YES_NO if k in known})
     for _ in range(5):
@@ -57,6 +58,9 @@ def age_rating(app_id: str) -> None:
         bad &= attrs.keys()
         codes = ", ".join(e.get("code", "?") for e in answer.get("errors", []))
         if not bad:
+            # Field names and Apple's wording only: nothing personal.
+            for e in answer.get("errors", []):
+                print(f"  {e.get('code')}: {e.get('source', {}).get('pointer', '')} {e.get('detail', '')[:200]}")
             print(f"::warning::Age rating not saved: HTTP {status} {codes}")
             return
         print(f"Age rating: App Store Connect doesn't take {sorted(bad)} here; leaving those out")
