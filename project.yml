@@ -20,7 +20,12 @@ targets:
   DadBod:
     type: application
     platform: iOS
-    sources: [DadBod]
+    sources:
+      - path: DadBod
+        excludes: [App/PrivacyInfo.xcprivacy]
+      # Apple's privacy manifest goes in the app as a resource.
+      - path: DadBod/App/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: DadBodCore
     entitlements:

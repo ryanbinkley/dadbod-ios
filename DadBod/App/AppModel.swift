@@ -12,6 +12,13 @@ final class AppModel {
     let isDemo: Bool
     /// False when Config/DadBod.xcconfig has no server host yet.
     let hasServer: Bool
+    /// The privacy policy, served by DadBod's server.
+    static var privacyURL: URL {
+        let host = (Bundle.main.object(forInfoDictionaryKey: "DadBodServerHost") as? String ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        let base = host.isEmpty ? "https://dadbod.ryanbinkley.workers.dev" : (host.hasPrefix("http") ? host : "https://\(host)")
+        return URL(string: base + "/privacy")!
+    }
     var state: State = .starting
     var me: Me?
     /// Bumped after a workout is saved or finished, so lists reload.

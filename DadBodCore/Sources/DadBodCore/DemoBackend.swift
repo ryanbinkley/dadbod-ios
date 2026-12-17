@@ -139,7 +139,7 @@ public actor DemoBackend: Backend {
         return try await session(id: sessionId)
     }
 
-    public func interpret(text: String) async throws -> [InterpretedItem] {
+    public func interpret(text: String, useAI: Bool) async throws -> [InterpretedItem] {
         try await Task.sleep(nanoseconds: 400_000_000)
         return text.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.map { line in
             let key = line.lowercased().replacingOccurrences(of: "s ", with: " ")

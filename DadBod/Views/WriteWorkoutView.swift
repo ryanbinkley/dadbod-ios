@@ -13,6 +13,9 @@ struct WriteWorkoutView: View {
     @State private var reading = false
     @State private var step = Step.write
     @State private var error: String?
+    @State private var askingAI = false
+    /// Whether workouts may be sent to Claude to read: "" not asked yet, "on" or "off" (People › Settings).
+    @AppStorage(AIReading.key) private var aiReading = ""
     @FocusState private var focus: Box?
 
     enum Box { case warmup, work }
@@ -58,7 +61,7 @@ struct WriteWorkoutView: View {
         // Pinned, so it stays reachable above the keyboard.
         .safeAreaInset(edge: .bottom) {
             Button {
-                Task { await read() }
+                if aiReading.isEmpty { askingAI = true } else { Task { await read() } }
             } label: {
                 HStack {
                     if reading { ProgressView().tint(.black) }
@@ -74,6 +77,12 @@ struct WriteWorkoutView: View {
         .navigationTitle("New workout")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if focus == nil { focus = .work } }
+        .alert(AIReading.question, isPresented: $askingAI) {
+            Button("Allow") { aiReading = "on"; Task { await read() } }
+            Button("Don't allow") { aiReading = "off"; Task { await read() } }
+        } message: {
+            Text(AIReading.explanation)
+        }
     }
 
     private func box(_ which: Box, text: Binding<String>, placeholder: String, minHeight: CGFloat, id: String) -> some View {
@@ -110,7 +119,7 @@ struct WriteWorkoutView: View {
     }
 
     private func readBox(_ s: String) async throws -> [InterpretedItem] {
-        isBlank(s) ? [] : try await model.backend.interpret(text: s)
+        isBlank(s) ? [] : try await model.backend.interpret(text: s, useAI: aiReading != "off")
     }
 
     private func read() async {
@@ -379,4 +388,12 @@ struct ExerciseEditor: View {
         guard !words.isEmpty else { return all }
         return all.filter { ex in words.allSatisfy { ex.name.lowercased().contains($0) } }
     }
+}
+
+/// Asking once before a written workout is sent to Claude to read (Apple asks apps to get permission
+/// before sharing what people type with an outside AI). The answer can be changed in People.
+enum AIReading {
+    static let key = "aiReading"
+    static let question = "Read workouts with AI?"
+    static let explanation = "DadBod uses Claude, an AI from Anthropic, to read the workouts you write. Only the lines you type are sent to Anthropic, not your name or account. Without it, DadBod reads them with simple rules, which get more wrong. You can change this in People."
 }

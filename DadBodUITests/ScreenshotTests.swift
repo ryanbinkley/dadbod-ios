@@ -46,6 +46,9 @@ final class ScreenshotTests: XCTestCase {
         editor.typeText("Wall squat warmup\nSmith Squat 3x10\nRDL\ncopenhagens\nHip thrust")
         snap("02-write")
         tapVisible("Read it", in: app)
+        // The first time, it asks before sending workouts to the AI.
+        let allow = app.alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
 
         // The gold button style can show up twice to the test; tap the one on screen.
         let start = app.buttons.matching(identifier: "Start workout").firstMatch

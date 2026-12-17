@@ -23,7 +23,8 @@ public protocol Backend: Sendable {
     func updateTags(exerciseId: String, tags: ExerciseTags) async throws -> Exercise
     /// Folds one exercise into another: its sets and workouts move over, and it's deleted.
     func mergeExercise(id: String, into: String) async throws -> Exercise
-    func interpret(text: String) async throws -> [InterpretedItem]
+    /// Reads a written workout. `useAI` false: only simple rules, nothing is sent to Claude.
+    func interpret(text: String, useAI: Bool) async throws -> [InterpretedItem]
 
     func workouts() async throws -> [WorkoutSummary]
     func workout(id: String) async throws -> Workout
@@ -174,10 +175,10 @@ public final class APIClient: Backend, @unchecked Sendable {
         }
         return try await send("PATCH", "sessions/\(sessionId)/items/\(position)", body: B(kind: kind))
     }
-    public func interpret(text: String) async throws -> [InterpretedItem] {
-        struct B: Encodable { var text: String }
+    public func interpret(text: String, useAI: Bool) async throws -> [InterpretedItem] {
+        struct B: Encodable { var text: String; var ai: Bool }
         struct R: Decodable { var items: [InterpretedItem] }
-        let r: R = try await send("POST", "interpret", body: B(text: text))
+        let r: R = try await send("POST", "interpret", body: B(text: text, ai: useAI))
         return r.items
     }
 
@@ -235,6 +236,10 @@ public final class APIClient: Backend, @unchecked Sendable {
 }
 
 public extension Backend {
+    func interpret(text: String) async throws -> [InterpretedItem] {
+        try await interpret(text: text, useAI: true)
+    }
+
     /// Adds an exercise as written in a workout: no nickname to remember, a known kind.
     func addItem(sessionId: String, exerciseId: String?, name: String, kind: ExerciseKind, section: WorkoutSection) async throws -> Session {
         try await addItem(sessionId: sessionId, exerciseId: exerciseId, name: name, line: nil, kind: kind, section: section)

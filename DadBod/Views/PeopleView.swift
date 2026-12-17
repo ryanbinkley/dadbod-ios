@@ -10,6 +10,7 @@ struct PeopleView: View {
     @State private var code = ""
     @State private var confirmDelete = false
     @State private var error: String?
+    @AppStorage(AIReading.key) private var aiReading = ""
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,14 @@ struct PeopleView: View {
 
                     Section {
                         Button { enteringCode = true } label: { Label("I have a code", systemImage: "number") }
+                    }
+
+                    Section {
+                        Toggle("Read workouts with AI", isOn: Binding(get: { aiReading == "on" }, set: { aiReading = $0 ? "on" : "off" }))
+                            .tint(Theme.gold)
+                        Link("Privacy policy", destination: AppModel.privacyURL)
+                    } header: { Text("Privacy") } footer: {
+                        Text("When on, the workouts you write are sent to Anthropic's Claude to read, without your name or account.")
                     }
 
                     Section {

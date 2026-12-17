@@ -4,6 +4,7 @@
 import { authenticate, inviteCode, issueToken, sha256, verifyAppleToken } from "./auth";
 import type { Env } from "./env";
 import { type Exercise, interpret } from "./interpret";
+import { privacyPage, supportPage } from "./pages";
 import { dailyPoints, type SetRow, shiftDate, summarize } from "./strength";
 import { guessKind, KINDS, type Kind, normalize, TAG_COLUMNS, type TagName, TAGS, tagValue, titleCase } from "./text";
 
@@ -602,8 +603,8 @@ route("PATCH", "/exercises/:id", async (r, env, p) => {
 });
 
 route("POST", "/interpret", async (r, env) => {
-  const b = await body<{ text?: string }>(r);
-  return { items: await interpret(env, str(b.text, "Workout", 10_000)) };
+  const b = await body<{ text?: string; ai?: boolean }>(r);
+  return { items: await interpret(env, str(b.text, "Workout", 10_000), b.ai !== false) };
 });
 
 route("GET", "/workouts", async (_r, env, _p, u) => {
@@ -742,6 +743,8 @@ export default {
     const path = new URL(req.url).pathname;
     try {
       if (req.method === "GET" && path === "/") return new Response("DadBod server\n");
+      if (req.method === "GET" && path === "/privacy") return privacyPage(env);
+      if (req.method === "GET" && path === "/support") return supportPage(env);
       if (req.method === "POST" && path.startsWith("/auth/") && path !== "/auth/signout") return await signIn(req, env, path);
       const userId = await authenticate(req, env);
       if (!userId) throw new HttpError(401, "Signed out");

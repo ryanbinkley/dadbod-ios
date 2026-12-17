@@ -329,3 +329,22 @@ test("an empty workout built as it goes is saved as a workout when it's logged",
   const list = (await call(bo.token, "GET", "/workouts")).data;
   assert.ok(list.some((x) => x.id === done.workoutId), "it's in Workouts, ready to do again");
 });
+
+test("the privacy and support pages are public", async () => {
+  for (const [path, words] of [["/privacy", "Privacy policy"], ["/support", "support"]]) {
+    const res = await fetch(BASE + path);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+    const html = await res.text();
+    assert.ok(html.includes(words), path);
+    assert.ok(html.includes("Anthropic") || path === "/support");
+  }
+});
+
+test("a workout can be read without the AI", async () => {
+  const me = await signIn("NoAI");
+  const r = await call(me.token, "POST", "/interpret", { text: "zercher carry 3x20m", ai: false });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.items.length, 1);
+  assert.equal(r.data.items[0].source, "guess");
+});

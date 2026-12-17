@@ -42,6 +42,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +96,10 @@ jobs:
       - name: Give it the Claude API key
         if: steps.check.outputs.ready == 'true' && env.ANTHROPIC_API_KEY != ''
         run: printf '%s' "$ANTHROPIC_API_KEY" | npx wrangler secret put ANTHROPIC_API_KEY
+
+      - name: Give it the support email (shown on the privacy and support pages)
+        if: steps.check.outputs.ready == 'true' && env.SUPPORT_EMAIL != ''
+        run: printf '%s' "$SUPPORT_EMAIL" | npx wrangler secret put SUPPORT_EMAIL >/dev/null
 
       - name: Check it answers
         if: steps.check.outputs.ready == 'true'

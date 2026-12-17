@@ -77,7 +77,8 @@ export async function loadExercises(env: Env): Promise<Exercise[]> {
   return results;
 }
 
-export async function interpret(env: Env, text: string): Promise<InterpretedItem[]> {
+/** `useAI` false: the person said no to sending workouts to Claude, so only the rules read it. */
+export async function interpret(env: Env, text: string, useAI = true): Promise<InterpretedItem[]> {
   const lines = splitLines(text).slice(0, 60);
   if (lines.length === 0) return [];
   const exercises = await loadExercises(env);
@@ -100,7 +101,7 @@ export async function interpret(env: Env, text: string): Promise<InterpretedItem
 
   // 2. Claude reads the rest.
   const unknown = lines.map((l, i) => ({ l, i })).filter(({ i }) => items[i] === undefined);
-  if (unknown.length > 0 && env.ANTHROPIC_API_KEY) {
+  if (unknown.length > 0 && env.ANTHROPIC_API_KEY && useAI) {
     try {
       const answers = await askClaude(env, unknown.map(({ l }) => l.text), exercises);
       for (const a of answers) {
