@@ -5,6 +5,19 @@ name: App Store listing
 # Start it by hand: Actions > App Store listing > Run workflow.
 on:
   workflow_dispatch:
+    inputs:
+      listing:
+        description: Fill in the listing, screenshots and newest build
+        type: boolean
+        default: true
+      age_rating:
+        description: Answer the age rating questions with None / No
+        type: boolean
+        default: false
+      pricing:
+        description: Make it free in every country
+        type: boolean
+        default: false
 
 jobs:
   listing:
@@ -17,16 +30,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Get the latest screenshots from main
+        if: inputs.listing
         run: |
           git fetch --depth 1 origin ci-screenshots
           git worktree add --detach "$RUNNER_TEMP/shots" FETCH_HEAD
           ls "$RUNNER_TEMP/shots/main"
-      - name: Fill in the listing
+      - name: Set up
         run: |
-          set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pyjwt cryptography
-          export BUNDLE_ID=$(sed -n 's/^DADBOD_BUNDLE_ID *= *//p' Config/DadBod.xcconfig)
+          echo "BUNDLE_ID=$(sed -n 's/^DADBOD_BUNDLE_ID *= *//p' Config/DadBod.xcconfig)" >> "$GITHUB_ENV"
+      - name: Fill in the listing
+        if: inputs.listing
+        run: |
           export SERVER="https://$(sed -n 's/^DADBOD_SERVER_HOST *= *//p' Config/DadBod.xcconfig)"
           export SHOTS="$RUNNER_TEMP/shots/main"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_listing.py
+      - name: Answer the agreed questions
+        if: inputs.age_rating || inputs.pricing
+        run: |
+          FLAGS=""
+          [ "${{ inputs.age_rating }}" = "true" ] && FLAGS="$FLAGS --age-rating"
+          [ "${{ inputs.pricing }}" = "true" ] && FLAGS="$FLAGS --pricing"
+          "$RUNNER_TEMP/venv/bin/python" scripts/appstore_settings.py $FLAGS

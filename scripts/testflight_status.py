@@ -29,7 +29,7 @@ TOKEN = token()
 
 
 def call(method: str, path: str, params: dict | None = None, body: dict | None = None, quiet: bool = False) -> dict:
-    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    url = (path if path.startswith("https://") else API + path) + ("?" + urllib.parse.urlencode(params) if params else "")
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
