@@ -26,6 +26,14 @@ on:
         description: Copyright line (it's shown on the App Store), e.g. "2026 Your Name"
         type: string
         default: ""
+      no_china:
+        description: Leave China mainland out (it needs a security assessment and an AI filing)
+        type: boolean
+        default: false
+      submit:
+        description: Submit the prepared version to App Review
+        type: boolean
+        default: false
 
 jobs:
   listing:
@@ -55,7 +63,7 @@ jobs:
           export SHOTS="$RUNNER_TEMP/shots/main"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_listing.py
       - name: Answer the agreed questions
-        if: inputs.age_rating || inputs.pricing || inputs.content_rights || inputs.copyright != ''
+        if: inputs.age_rating || inputs.pricing || inputs.content_rights || inputs.copyright != '' || inputs.no_china || inputs.submit
         env:
           COPYRIGHT: ${{ inputs.copyright }}
         run: |
@@ -63,4 +71,6 @@ jobs:
           [ "${{ inputs.age_rating }}" = "true" ] && FLAGS="$FLAGS --age-rating"
           [ "${{ inputs.pricing }}" = "true" ] && FLAGS="$FLAGS --pricing"
           [ "${{ inputs.content_rights }}" = "true" ] && FLAGS="$FLAGS --content-rights"
+          [ "${{ inputs.no_china }}" = "true" ] && FLAGS="$FLAGS --no-china"
+          [ "${{ inputs.submit }}" = "true" ] && FLAGS="$FLAGS --submit"
           "$RUNNER_TEMP/venv/bin/python" scripts/appstore_settings.py $FLAGS

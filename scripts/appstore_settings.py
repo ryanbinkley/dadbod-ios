@@ -4,6 +4,8 @@
                  ads, gambling, mature themes or medical advice).
   --pricing      Free, available in every country and in new ones as Apple adds them.
   --content-rights  No third-party content.
+  --no-china     Not sold in China mainland (which asks for a security assessment and an AI filing).
+  --submit       Sends the prepared version to App Review (only when the person says so).
   COPYRIGHT=...  (environment) the copyright line on the version being prepared.
 
 Reads ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and BUNDLE_ID from the environment. Prints only states.
@@ -132,6 +134,76 @@ def pricing(app_id: str) -> None:
     print(f"Availability: {len(rows)} countries and regions, {len(off)} switched on")
 
 
+def no_china(app_id: str) -> None:
+    try:
+        avail = call("GET", f"apps/{app_id}/appAvailabilityV2", quiet=True)["data"]
+    except urllib.error.HTTPError:
+        print("::warning::Availability isn't set up yet; run with --pricing first.")
+        return
+    rows, url = [], V2 + f"appAvailabilities/{avail['id']}/territoryAvailabilities?limit=200&include=territory&fields[territoryAvailabilities]=available,territory"
+    while url:
+        page = call("GET", url, quiet=True)
+        rows += page["data"]
+        url = page.get("links", {}).get("next")
+    china = [r for r in rows if r["relationships"]["territory"]["data"]["id"] == "CHN"]
+    if not china:
+        print("::warning::China mainland isn't in the list.")
+        return
+    if not china[0]["attributes"].get("available"):
+        print("China mainland: already left out")
+        return
+    status, answer = send("PATCH", asc.API + f"territoryAvailabilities/{china[0]['id']}", {"data": {
+        "type": "territoryAvailabilities", "id": china[0]["id"], "attributes": {"available": False}}})
+    print("China mainland: left out (every other country still on)" if status < 300 else
+          f"::warning::China mainland not changed: HTTP {status} {', '.join(e.get('code', '?') for e in answer.get('errors', []))}")
+
+
+def submit(app_id: str) -> None:
+    versions = get(f"apps/{app_id}/appStoreVersions", limit="10", **{"filter[platform]": "IOS",
+                   "fields[appStoreVersions]": "versionString,appStoreState"})["data"]
+    ready = [v for v in versions if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED",
+                                                                         "REJECTED", "METADATA_REJECTED")]
+    if not ready:
+        print(f"::warning::Nothing to submit (versions: {[v['attributes']['appStoreState'] for v in versions]}).")
+        return
+    vid = ready[0]["id"]
+    # Reuse a submission that was started but not sent (Add for Review makes one too).
+    subs = get("reviewSubmissions", **{"filter[app]": app_id, "filter[platform]": "IOS",
+                                       "filter[state]": "READY_FOR_REVIEW", "limit": "5"})["data"]
+    if subs:
+        sid = subs[0]["id"]
+    else:
+        status, answer = send("POST", asc.API + "reviewSubmissions", {"data": {
+            "type": "reviewSubmissions", "attributes": {"platform": "IOS"},
+            "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}})
+        if status >= 300:
+            print(f"::warning::Couldn't start a submission: HTTP {status}")
+            for e in answer.get("errors", []):
+                print(f"  {e.get('code')}: {e.get('detail', '')[:300]}")
+            return
+        sid = answer["data"]["id"]
+    items = get(f"reviewSubmissions/{sid}/items", limit="10")["data"]
+    if not items:
+        status, answer = send("POST", asc.API + "reviewSubmissionItems", {"data": {
+            "type": "reviewSubmissionItems",
+            "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
+                              "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
+        if status >= 300:
+            print(f"::warning::Couldn't add version {ready[0]['attributes']['versionString']} to the submission: HTTP {status}")
+            for e in answer.get("errors", []):
+                # Apple's wording says what's still missing (field names only, nothing personal).
+                print(f"  {e.get('code')}: {e.get('detail', '')[:300]}")
+            return
+    status, answer = send("PATCH", asc.API + f"reviewSubmissions/{sid}", {"data": {
+        "type": "reviewSubmissions", "id": sid, "attributes": {"submitted": True}}})
+    if status < 300:
+        print(f"Submitted version {ready[0]['attributes']['versionString']} to App Review.")
+    else:
+        print(f"::warning::Not submitted: HTTP {status}")
+        for e in answer.get("errors", []):
+            print(f"  {e.get('code')}: {e.get('detail', '')[:300]}")
+
+
 def main() -> None:
     bundle = os.environ["BUNDLE_ID"].strip()
     apps = get("apps", **{"filter[bundleId]": bundle, "fields[apps]": "name"})["data"]
@@ -148,6 +220,8 @@ def main() -> None:
             "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}}})
         print("Content rights: no third-party content" if status < 300 else
               f"::warning::Content rights not saved: HTTP {status} {', '.join(e.get('code', '?') for e in answer.get('errors', []))}")
+    if "--no-china" in sys.argv:
+        no_china(app_id)
     copyright_line = os.environ.get("COPYRIGHT", "").strip()
     if copyright_line:
         versions = get(f"apps/{app_id}/appStoreVersions", limit="10", **{"filter[platform]": "IOS",
@@ -161,6 +235,9 @@ def main() -> None:
                 "type": "appStoreVersions", "id": open_[0]["id"], "attributes": {"copyright": copyright_line}}})
             print("Copyright: set" if status < 300 else
                   f"::warning::Copyright not saved: HTTP {status} {', '.join(e.get('code', '?') for e in answer.get('errors', []))}")
+
+    if "--submit" in sys.argv:
+        submit(app_id)
 
 
 if __name__ == "__main__":
