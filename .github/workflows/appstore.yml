@@ -1,0 +1,32 @@
+name: App Store listing
+
+# Fills in DadBod's App Store listing (description, keywords, links, category, review notes,
+# screenshots from the ci-screenshots branch, newest build) so it's ready to submit. Never submits.
+# Start it by hand: Actions > App Store listing > Run workflow.
+on:
+  workflow_dispatch:
+
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the latest screenshots from main
+        run: |
+          git fetch --depth 1 origin ci-screenshots
+          git worktree add --detach "$RUNNER_TEMP/shots" FETCH_HEAD
+          ls "$RUNNER_TEMP/shots/main"
+      - name: Fill in the listing
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyjwt cryptography
+          export BUNDLE_ID=$(sed -n 's/^DADBOD_BUNDLE_ID *= *//p' Config/DadBod.xcconfig)
+          export SERVER="https://$(sed -n 's/^DADBOD_SERVER_HOST *= *//p' Config/DadBod.xcconfig)"
+          export SHOTS="$RUNNER_TEMP/shots/main"
+          "$RUNNER_TEMP/venv/bin/python" scripts/appstore_listing.py
