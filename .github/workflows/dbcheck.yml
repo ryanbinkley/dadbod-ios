@@ -1,0 +1,46 @@
+name: Who's linked (read-only)
+
+# Run by hand (Actions > Who's linked > Run workflow). Reads the live database and prints, with no
+# names or emails (this log is public): which imported accounts are still waiting to be claimed
+# with their code, and how many trainer/client links join real accounts or placeholders.
+# Changes nothing.
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Point at the database
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name == "dadbod") | .uuid' | head -1)
+          sed -i "s/^database_id = .*/database_id = \"$id\"/" wrangler.toml
+      - name: Imported accounts not claimed yet
+        run: |
+          npx wrangler d1 execute dadbod --remote --json --command "
+            SELECT u.id AS placeholder, (SELECT COUNT(*) FROM sets s WHERE s.user_id = u.id) AS sets_waiting
+            FROM users u WHERE u.apple_sub IS NULL ORDER BY u.id" | jq -c '.[0].results[]' | sed 's/^/STILL UNCLAIMED: /'
+          echo "(an account not listed here has been claimed)"
+      - name: Trainer links
+        run: |
+          npx wrangler d1 execute dadbod --remote --json --command "
+            SELECT CASE WHEN t.apple_sub IS NULL THEN 'placeholder ' || t.id ELSE 'real account' END AS trainer,
+                   CASE WHEN c.apple_sub IS NULL THEN 'placeholder ' || c.id ELSE 'real account' END AS client,
+                   (SELECT COUNT(*) FROM sets s WHERE s.user_id = c.id) AS client_sets
+            FROM coaching k JOIN users t ON t.id = k.trainer_id JOIN users c ON c.id = k.client_id" | jq -c '.[0].results[]' | sed 's/^/LINK: /'
+      - name: Accounts
+        run: |
+          npx wrangler d1 execute dadbod --remote --json --command "
+            SELECT SUM(apple_sub IS NOT NULL) AS signed_in_accounts, SUM(apple_sub IS NULL) AS placeholders FROM users" | jq -c '.[0].results[]'
