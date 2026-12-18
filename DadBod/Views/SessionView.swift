@@ -17,6 +17,14 @@ struct SessionView: View {
     @State private var editingDate = false
     @State private var repeating = false
     @State private var summarizing = false
+    /// The number box with the keyboard.
+    @FocusState private var field: SetField?
+    /// Where to scroll next: a set's row, or past an exercise to the one after it.
+    @State private var jump: Jump?
+    /// "person|position" of exercises whose sets were all removed: they don't fill in from last time again.
+    @State private var cleared: Set<String> = []
+
+    private enum Jump: Equatable { case row(SetField), past(Int) }
 
     private var person: String { personId ?? session?.people.first?.id ?? "" }
 
@@ -41,9 +49,10 @@ struct SessionView: View {
     private var summary: some View {
         if let binding = Binding($session) {
             WorkoutSummaryView(session: binding,
+                               cleared: cleared,
                                onSets: { (userId: String, position: Int, sets: [SetEntry]) in update(userId: userId, position: position, sets: sets) },
                                onDelete: { (position: Int) in await deleteItem(position) },
-                               onAdd: { (pick: ExercisePick) in await add(pick) },
+                               onAdd: { (pick: ExercisePick) in await addFromSummary(pick) },
                                onLog: { await logIt() })
                 .errorAlert($error)
         }
@@ -67,6 +76,16 @@ struct SessionView: View {
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: jump) { (_: Jump?, to: Jump?) in
+            guard let to else { return }
+            jump = nil
+            switch to {
+            case .row(let f):
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(f.row, anchor: .center) }
+            case .past(let position):
+                scrollToNext(after: position, in: s, proxy: proxy)
+            }
+        }
         }
     }
 
@@ -125,8 +144,17 @@ struct SessionView: View {
     @ToolbarContentBuilder
     private func toolbar(_ s: Session) -> some ToolbarContent {
         ToolbarItemGroup(placement: .keyboard) {
+            Button { field = nil; hideKeyboard() } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                .accessibilityLabel("Hide keyboard")
             Spacer()
-            Button("Done") { hideKeyboard() }
+            if let f = field {
+                // Next box (reps after weight, then the next set); after the last one, on to the next exercise.
+                Button(nextField(after: f, in: s) == nil ? "Done" : "Next") { advance(from: f, in: s) }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("Next box")
+            } else {
+                Button("Done") { hideKeyboard() }
+            }
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
@@ -167,12 +195,41 @@ struct SessionView: View {
             item: item,
             personSets: item.sets(for: person),
             finished: s.isFinished,
+            planned: !cleared.contains(Self.key(person, position)),
             onChange: { (sets: [SetEntry]) in update(position: position, sets: sets) },
             onKind: { (kind: ExerciseKind) in Task { await setKind(position: position, kind: kind) } },
             onComplete: { scrollToNext(after: position, in: s, proxy: proxy) },
-            onDelete: { Task { await deleteItem(position) } }
+            onDelete: { Task { await deleteItem(position) } },
+            focus: $field,
+            card: position
         )
         .id(position)
+    }
+
+    /// The sets an exercise shows for whoever's being logged.
+    private func shownSets(_ item: SessionItem, for userId: String) -> [SetEntry] {
+        ExerciseCard.shownSets(item: item, personSets: item.sets(for: userId),
+                               planned: !cleared.contains(Self.key(userId, item.position)))
+    }
+
+    private func nextField(after f: SetField, in s: Session) -> SetField? {
+        guard let item = s.items.first(where: { $0.position == f.card }) else { return nil }
+        let count = shownSets(item, for: person).count
+        guard let next = Strength.nextBox(set: f.set, box: f.box, of: count, kind: item.logKind) else { return nil }
+        return SetField(card: f.card, set: next.set, box: next.box)
+    }
+
+    /// The keyboard's Next: on to the next box, scrolled into view; after an exercise's last box,
+    /// put the keyboard away and bring up the next exercise.
+    private func advance(from f: SetField, in s: Session) {
+        if let next = nextField(after: f, in: s) {
+            field = next
+            jump = .row(next)
+        } else {
+            field = nil
+            hideKeyboard()
+            jump = .past(f.card)
+        }
     }
 
     private func header(_ s: Session) -> some View {
@@ -218,7 +275,9 @@ struct SessionView: View {
             s.items[i].people.append(PersonSets(userId: userId, sets: sets))
         }
         session = s
-        let key = "\(userId)|\(position)"
+        let key = Self.key(userId, position)
+        // Removing every set means it wasn't done today: don't fill it back in from last time.
+        if sets.isEmpty { cleared.insert(key) } else { cleared.remove(key) }
         // Typing again restarts the wait, but a save already on its way is never cancelled
         // (that used to show up as "Couldn't reach DadBod's server"). Saves for the same
         // exercise go one after another, so the newest numbers always land last.
@@ -259,11 +318,37 @@ struct SessionView: View {
         }
     }
 
+    private static func key(_ userId: String, _ position: Int) -> String { "\(userId)|\(position)" }
+
     /// Finish workout: save what's typed, then show the summary to check over before logging.
     private func finish() async {
+        field = nil
         hideKeyboard()
+        settle()
         await flush()
         summarizing = true
+    }
+
+    /// A set counts as done once it has a number in it, typed in or filled in from last time. So
+    /// exercises left as they were filled in are saved now, to show in the summary and be logged.
+    /// (To leave one out, delete it, or remove its sets.)
+    private func settle() {
+        guard let s = session, !s.isFinished else { return }
+        for item in s.items where item.logKind != .checkoff {
+            for p in s.people {
+                let settled = Strength.settled(shownSets(item, for: p.id))
+                if settled.contains(where: \.done), settled != item.sets(for: p.id).sets {
+                    update(userId: p.id, position: item.position, sets: settled)
+                }
+            }
+        }
+    }
+
+    /// An exercise added from the summary is saved filled in, like the rest.
+    private func addFromSummary(_ pick: ExercisePick) async -> Bool {
+        let ok = await add(pick)
+        if ok { settle() }
+        return ok
     }
 
     /// Log it, from the summary: anything not done is dropped, then back to Home.
@@ -392,28 +477,50 @@ func hideKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
+/// A number box in a workout: which card, which set in it, and which box in the set (weight, then reps).
+struct SetField: Hashable {
+    var card: Int
+    var set: Int
+    var box: Int
+    /// The set's row, to scroll to.
+    var row: SetField { SetField(card: card, set: set, box: -1) }
+}
+
 /// One exercise in a workout, for one person.
 struct ExerciseCard: View {
     let item: SessionItem
     let personSets: PersonSets
     let finished: Bool
+    /// Before anything's logged, show the sets it opens with. False once every set was removed.
+    var planned = true
     var onChange: ([SetEntry]) -> Void
     var onKind: (ExerciseKind) -> Void = { _ in }
-    /// Every set is ticked: time to move on to the next exercise.
+    /// Next: the sets are saved as they stand; time to move on to the next exercise.
     var onComplete: () -> Void = {}
     /// Take this exercise out of the workout (shows a trash button when set).
     var onDelete: (() -> Void)? = nil
+    /// The number box with the keyboard, shared by the cards on screen, and this card's number in it.
+    var focus: FocusState<SetField?>.Binding? = nil
+    var card = 0
 
     @State private var selected: Int?
     @State private var confirmingDelete = false
 
     private var kind: ExerciseKind { item.logKind }
-    /// What's logged so far; before anything is, the sets it opens with (last time's, unticked).
-    private var sets: [SetEntry] {
-        if !personSets.sets.isEmpty || finished { return personSets.sets }
-        return Strength.plannedSets(lastTime: personSets.lastTime?.sets, prescription: item.prescription, kind: kind)
+    private var sets: [SetEntry] { Self.shownSets(item: item, personSets: personSets, finished: finished, planned: planned) }
+
+    /// What's logged so far; before anything is, the sets it opens with (last time's, or what the
+    /// workout said), already counted as done: a set is done once it has its numbers.
+    static func shownSets(item: SessionItem, personSets: PersonSets, finished: Bool = false, planned: Bool = true) -> [SetEntry] {
+        if !personSets.sets.isEmpty || finished || !planned { return personSets.sets }
+        let plan = Strength.plannedSets(lastTime: personSets.lastTime?.sets, prescription: item.prescription, kind: item.logKind)
+        return Strength.settled(plan)
     }
-    private var isComplete: Bool { !sets.isEmpty && sets.allSatisfy(\.done) }
+
+    /// Every change to the sets goes through here: done means it has a number in it.
+    private func save(_ next: [SetEntry]) {
+        onChange(Strength.settled(next))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -460,14 +567,21 @@ struct ExerciseCard: View {
                 checkoff
             } else {
                 history
-                ForEach(Array(sets.enumerated()), id: \.offset) { i, set in
-                    SetRow(number: i + 1, kind: kind, set: binding(i), selected: selected == i, disabled: finished)
+                ForEach(Array(sets.enumerated()), id: \.offset) { i, _ in
+                    SetRow(number: i + 1, kind: kind, set: binding(i), selected: selected == i, disabled: finished,
+                           name: item.exercise.name, focus: focus, field: SetField(card: card, set: i, box: 0),
+                           onRemove: finished ? nil : { remove(i) })
+                        .id(SetField(card: card, set: i, box: -1))
                         .onTapGesture { selected = i }
                         .contextMenu {
                             if !finished {
                                 Button(role: .destructive) { remove(i) } label: { Label("Remove set", systemImage: "trash") }
                             }
                         }
+                }
+                if sets.isEmpty, !finished {
+                    Text("No sets today. Add one, or delete the exercise.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if kind == .weight, !finished, let i = selected ?? (sets.isEmpty ? nil : sets.count - 1) {
                     quickWeights(for: i)
@@ -476,33 +590,30 @@ struct ExerciseCard: View {
                     HStack {
                         Button {
                             var next = sets
-                            var added = Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets)
-                            added.done = false
-                            next.append(added)
+                            next.append(Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets))
                             selected = next.count - 1
-                            onChange(next)
+                            save(next)
                         } label: {
                             Label("Add set", systemImage: "plus.circle.fill")
                         }
                         .accessibilityIdentifier("Add set \(item.exercise.name)")
                         Spacer()
-                        // Tick every set as it stands and move on.
+                        // Save the sets as they stand (empty ones dropped) and move on.
                         Button {
+                            if let focus { focus.wrappedValue = nil }
                             hideKeyboard()
-                            var next = sets.filter { $0.weight != nil || $0.reps != nil || $0.seconds != nil }
-                            for i in next.indices { next[i].done = true }
-                            guard !next.isEmpty else { return }
-                            onChange(next)
+                            let next = sets.filter(\.hasNumber)
+                            if !next.isEmpty, next != personSets.sets { save(next) }
                             onComplete()
                         } label: {
-                            Label(isComplete ? "Next" : "Done", systemImage: isComplete ? "arrow.down.circle.fill" : "checkmark.circle.fill")
+                            Label("Next", systemImage: "arrow.down.circle.fill")
                                 .font(.subheadline.weight(.bold))
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(Theme.goldGradient, in: Capsule())
                                 .foregroundStyle(.black)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("Done \(item.exercise.name)")
+                        .accessibilityIdentifier("Next \(item.exercise.name)")
                     }
                     .padding(.top, 2)
                 }
@@ -510,6 +621,10 @@ struct ExerciseCard: View {
         }
         .padding(14)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+        // The quick weights follow the set being typed into.
+        .onChange(of: focus?.wrappedValue) { (_: SetField?, f: SetField?) in
+            if let f, f.card == card { selected = f.set }
+        }
     }
 
     private var checkoff: some View {
@@ -561,10 +676,9 @@ struct ExerciseCard: View {
                     Button {
                         var next = sets
                         guard next.indices.contains(i) else { return }
+                        let old = next[i]
                         next[i].weight = w
-                        next[i].done = true
-                        for j in next.indices where j > i && !next[j].done { next[j].weight = w }
-                        onChange(next)
+                        save(Strength.carryDown(next, from: i, old: old))
                     } label: {
                         Text(Strength.pounds(w))
                             .font(.subheadline.weight(sets.indices.contains(i) && sets[i].weight == w ? .bold : .regular))
@@ -587,46 +701,47 @@ struct ExerciseCard: View {
     private func binding(_ i: Int) -> Binding<SetEntry> {
         Binding(
             get: { sets.indices.contains(i) ? sets[i] : SetEntry() },
-            set: { new in
+            set: { (new: SetEntry) in
                 var next = sets
                 guard next.indices.contains(i) else { return }
                 let old = next[i]
+                guard old.weight != new.weight || old.reps != new.reps || old.seconds != new.seconds else { return }
                 next[i] = new
-                // Changing a number means that set was done (just differently from the plan).
-                let edited = old.weight != new.weight || old.reps != new.reps || old.seconds != new.seconds
-                if edited { next[i].done = true }
-                // A number typed into one set carries down to the sets after it that aren't done yet,
-                // so filling in the first set fills in the rest; change a later one if it was different.
-                if edited {
-                    for j in next.indices where j > i && !next[j].done {
-                        if old.weight != new.weight { next[j].weight = new.weight }
-                        if old.reps != new.reps { next[j].reps = new.reps }
-                        if old.seconds != new.seconds { next[j].seconds = new.seconds }
-                    }
-                }
-                onChange(next)
-                // Ticking the last open set moves on; typing doesn't, so the box stays put mid-number.
-                let ticked = !edited && !old.done && new.done
-                if ticked, next.allSatisfy(\.done) { onComplete() }
+                // Filling in the first set fills in the rest (where they had the same number).
+                save(Strength.carryDown(next, from: i, old: old))
             })
     }
 
+    /// A set that wasn't done comes out. Removing them all leaves the exercise with none.
     private func remove(_ i: Int) {
         var next = sets
         guard next.indices.contains(i) else { return }
+        if let focus { focus.wrappedValue = nil }
         next.remove(at: i)
         selected = nil
-        onChange(next)
+        save(next)
     }
 }
 
-/// One set: weight and reps, reps, or seconds, with a done tick.
+/// One set: weight and reps, reps, or seconds. It's done once it has its numbers; a set that
+/// wasn't done is removed with the button at the end.
 struct SetRow: View {
     let number: Int
     let kind: ExerciseKind
     @Binding var set: SetEntry
     let selected: Bool
     let disabled: Bool
+    var name = ""
+    var focus: FocusState<SetField?>.Binding? = nil
+    /// This set's first box; the reps box after a weight is the next one.
+    var field = SetField(card: 0, set: 0, box: 0)
+    var onRemove: (() -> Void)? = nil
+
+    private var weight: Binding<Double?> { Binding(get: { set.weight }, set: { set.weight = $0 }) }
+    private var reps: Binding<Double?> { Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }) }
+    private var seconds: Binding<Double?> { Binding(get: { set.seconds.map(Double.init) }, set: { set.seconds = $0.map { Int($0) } }) }
+
+    private func box(_ n: Int) -> SetField { SetField(card: field.card, set: field.set, box: n) }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -636,29 +751,31 @@ struct SetRow: View {
                 .background(selected ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18), in: Circle())
             switch kind {
             case .weight:
-                NumberField(value: Binding(get: { set.weight }, set: { set.weight = $0 }), unit: "lb", decimals: true)
+                NumberField(value: weight, unit: "lb", decimals: true, focus: focus, key: box(0))
                 Text("×").foregroundStyle(.secondary)
-                NumberField(value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }), unit: "reps", decimals: false)
+                NumberField(value: reps, unit: "reps", decimals: false, focus: focus, key: box(1))
             case .bodyweight:
-                NumberField(value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }), unit: "reps", decimals: false)
+                NumberField(value: reps, unit: "reps", decimals: false, focus: focus, key: box(0))
             case .timed:
-                NumberField(value: Binding(get: { set.seconds.map(Double.init) }, set: { set.seconds = $0.map { Int($0) } }), unit: "sec", decimals: false)
+                NumberField(value: seconds, unit: "sec", decimals: false, focus: focus, key: box(0))
             case .checkoff:
                 EmptyView()
             }
             Spacer(minLength: 0)
-            Button {
-                set.done.toggle()
-            } label: {
-                Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(set.done ? Color.green : Color.secondary)
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle")
+                        .font(.title3)
+                        .foregroundStyle(Color.red.opacity(0.8))
+                        .frame(width: 36, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove set \(number)")
+                .accessibilityIdentifier("Remove set \(number) \(name)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(set.done ? "Done" : "Not done")
         }
         .disabled(disabled)
-        .opacity(set.done ? 1 : 0.6)
     }
 }
 
@@ -667,10 +784,16 @@ struct NumberField: View {
     @Binding var value: Double?
     let unit: String
     let decimals: Bool
+    /// The screen's shared keyboard focus, so Next can move to the next box; without it, its own.
+    var focus: FocusState<SetField?>.Binding? = nil
+    var key = SetField(card: 0, set: 0, box: 0)
     @State private var text = ""
     /// The number that was there before tapping in, shown faintly and put back if nothing is typed.
     @State private var before: Double?
-    @FocusState private var focused: Bool
+    @FocusState private var own: SetField?
+
+    private var focusing: FocusState<SetField?>.Binding { focus ?? $own }
+    private var focused: Bool { focusing.wrappedValue == key }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -681,7 +804,7 @@ struct NumberField: View {
                 .frame(width: decimals ? 62 : 44)
                 .padding(.vertical, 6).padding(.horizontal, 8)
                 .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
-                .focused($focused)
+                .focused(focusing, equals: key)
                 .onChange(of: text) { _, new in
                     if new.isEmpty && focused { return } // cleared to type a new number
                     let parsed = Double(new.replacingOccurrences(of: ",", with: "."))

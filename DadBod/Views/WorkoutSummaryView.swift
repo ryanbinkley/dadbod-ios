@@ -6,6 +6,8 @@ import SwiftUI
 /// fixed, added or deleted; Log it saves it and goes back to Home.
 struct WorkoutSummaryView: View {
     @Binding var session: Session
+    /// "person|position" of exercises whose sets were all removed.
+    var cleared: Set<String> = []
     var onSets: (_ userId: String, _ position: Int, _ sets: [SetEntry]) -> Void
     var onDelete: (_ position: Int) async -> Void
     var onAdd: (_ pick: ExercisePick) async -> Bool
@@ -29,7 +31,7 @@ struct WorkoutSummaryView: View {
     /// What was actually done, in order.
     static func performed(_ session: Session) -> [SessionItem] { ordered(session).filter(wasDone) }
 
-    /// Someone ticked at least one set (or ticked off the warm-up).
+    /// Someone logged at least one set (or ticked off the warm-up).
     static func wasDone(_ item: SessionItem) -> Bool {
         item.people.contains { $0.sets.contains(where: \.done) }
     }
@@ -44,7 +46,7 @@ struct WorkoutSummaryView: View {
 
                 Section {
                     if performed.isEmpty {
-                        Text("Nothing ticked yet. Tick the sets you did, or add an exercise.")
+                        Text("Nothing logged yet. Go back to the workout to fill in your sets, or add an exercise.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(performed, id: \.position) { item in
@@ -92,7 +94,7 @@ struct WorkoutSummaryView: View {
                 }
             }
             .navigationDestination(item: $editing) { position in
-                SummaryItemEditor(session: $session, position: position, onSets: onSets)
+                SummaryItemEditor(session: $session, position: position, cleared: cleared, onSets: onSets)
             }
             .confirmationDialog("Delete \(confirmDelete?.exercise.name ?? "this exercise") and its sets?",
                                 isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
@@ -119,33 +121,62 @@ struct WorkoutSummaryView: View {
 private struct SummaryItemEditor: View {
     @Binding var session: Session
     let position: Int
+    var cleared: Set<String> = []
     var onSets: (_ userId: String, _ position: Int, _ sets: [SetEntry]) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// The number box with the keyboard; each person's card is numbered by their place in the list.
+    @FocusState private var field: SetField?
+
+    private var item: SessionItem? { session.items.first { $0.position == position } }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let item = session.items.first(where: { $0.position == position }) {
-                    ForEach(session.people) { p in
-                        if session.people.count > 1 { ScoreboardHeader(title: p.displayName) }
-                        ExerciseCard(item: item, personSets: item.sets(for: p.id), finished: false,
-                                     onChange: { sets in onSets(p.id, position, sets) },
-                                     onComplete: { if session.people.count == 1 { dismiss() } })
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let item {
+                        ForEach(Array(session.people.enumerated()), id: \.element.id) { n, p in
+                            if session.people.count > 1 { ScoreboardHeader(title: p.displayName) }
+                            ExerciseCard(item: item, personSets: item.sets(for: p.id), finished: false,
+                                         planned: !cleared.contains("\(p.id)|\(position)"),
+                                         onChange: { sets in onSets(p.id, position, sets) },
+                                         onComplete: { if session.people.count == 1 { dismiss() } },
+                                         focus: $field, card: n)
+                        }
                     }
                 }
+                .padding()
             }
-            .padding()
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: field) { (_: SetField?, f: SetField?) in
+                guard let f else { return }
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(f.row, anchor: .center) }
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .navigationTitle(session.items.first { $0.position == position }?.exercise.name ?? "")
+        .navigationTitle(item?.exercise.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
+                Button { field = nil; hideKeyboard() } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                    .accessibilityLabel("Hide keyboard")
                 Spacer()
-                Button("Done") { hideKeyboard() }
+                if let f = field, let next = next(after: f) {
+                    Button("Next") { field = next }.fontWeight(.semibold)
+                } else {
+                    Button("Done") { field = nil; hideKeyboard() }
+                }
             }
         }
+    }
+
+    /// The box after this one: reps after weight, then the next set.
+    private func next(after f: SetField) -> SetField? {
+        guard let item, session.people.indices.contains(f.card) else { return nil }
+        let p = session.people[f.card]
+        let count = ExerciseCard.shownSets(item: item, personSets: item.sets(for: p.id),
+                                           planned: !cleared.contains("\(p.id)|\(position)")).count
+        guard let n = Strength.nextBox(set: f.set, box: f.box, of: count, kind: item.logKind) else { return nil }
+        return SetField(card: f.card, set: n.set, box: n.box)
     }
 }
 

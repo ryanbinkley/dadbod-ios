@@ -26,7 +26,7 @@ WRITE IT THE WAY YOU'D SAY IT
 Type or paste a workout the way you'd write it on a whiteboard: "Smith squat 3x10, RDL, copenhagens 30s". DadBod turns each line into an exercise with sets ready to fill in. Or start an empty workout and add exercises as you go.
 
 LOG IT IN A FEW TAPS
-Last time's weights and reps are filled in for you. Tick off each set as you finish it. Timed holds and bodyweight moves work too.
+Last time's weights and reps are filled in for you: change a number when today was different, and the next box is one tap away. Timed holds and bodyweight moves work too.
 
 WATCH THE NUMBERS GO UP
 See your best lifts, estimated one-rep max and full history for every exercise. A new personal best gets a trophy.

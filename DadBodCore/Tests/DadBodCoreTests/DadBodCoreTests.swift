@@ -200,6 +200,39 @@ final class PlannedSetsTests: XCTestCase {
     }
 }
 
+/// In a workout a set is done once it has a number in it; there's no tick to forget.
+final class SetEntryTests: XCTestCase {
+    func testASetWithANumberIsDone() {
+        let planned = Strength.plannedSets(lastTime: [SetEntry(setNo: 1, weight: 135, reps: 10)], prescription: nil, kind: .weight)
+        XCTAssertTrue(Strength.settled(planned).allSatisfy(\.done), "filled in from last time counts as done")
+        let mixed = Strength.settled([SetEntry(reps: 8, done: false), SetEntry(done: true), SetEntry(seconds: 30, done: false)])
+        XCTAssertEqual(mixed.map(\.done), [true, false, true], "an empty set isn't done")
+    }
+
+    func testATypedNumberCarriesDownToSetsThatHadTheOldOne() {
+        let sets = [SetEntry(weight: 135, reps: 8), SetEntry(weight: 135, reps: 8), SetEntry(weight: 155, reps: 6)]
+        var changed = sets
+        changed[0].weight = 145
+        let next = Strength.carryDown(changed, from: 0, old: sets[0])
+        XCTAssertEqual(next.map(\.weight), [145, 145, 155], "a set that was different keeps its own weight")
+        XCTAssertEqual(next.map(\.reps), [8, 8, 6], "only the number that changed carries down")
+
+        var reps = next
+        reps[1].reps = 6
+        XCTAssertEqual(Strength.carryDown(reps, from: 1, old: next[1]).map(\.reps), [8, 6, 6], "never carries up")
+        XCTAssertEqual(Strength.carryDown(sets, from: 9, old: sets[0]), sets)
+    }
+
+    func testNextBoxGoesWeightRepsThenTheNextSet() {
+        XCTAssertEqual(Strength.nextBox(set: 0, box: 0, of: 3, kind: .weight).map { [$0.set, $0.box] }, [0, 1])
+        XCTAssertEqual(Strength.nextBox(set: 0, box: 1, of: 3, kind: .weight).map { [$0.set, $0.box] }, [1, 0])
+        XCTAssertNil(Strength.nextBox(set: 2, box: 1, of: 3, kind: .weight), "the last box moves on")
+        XCTAssertEqual(Strength.nextBox(set: 0, box: 0, of: 2, kind: .timed).map { [$0.set, $0.box] }, [1, 0])
+        XCTAssertNil(Strength.nextBox(set: 1, box: 0, of: 2, kind: .bodyweight))
+        XCTAssertNil(Strength.nextBox(set: 0, box: 0, of: 1, kind: .checkoff))
+    }
+}
+
 final class RepeatTests: XCTestCase {
     func testRepeatCopiesTheExercisesNotTheSets() async throws {
         let demo = DemoBackend(today: "2026-12-10", asUser: "jo")

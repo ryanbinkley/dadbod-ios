@@ -30,6 +30,37 @@ public enum Strength {
         return picks.filter { $0 > 0 }.sorted()
     }
 
+    /// A set counts as done once it has a number in it, typed in or filled in from last time;
+    /// a set left empty isn't (and is dropped when the workout is logged). Not for warm-ups
+    /// that are just ticked off: those have no numbers.
+    public static func settled(_ sets: [SetEntry]) -> [SetEntry] {
+        sets.map { var s = $0; s.done = s.hasNumber; return s }
+    }
+
+    /// A number typed into one set carries down to the later sets that still had the number it
+    /// replaced, so changing the first set changes the rest; a later set that was different
+    /// keeps its own number.
+    public static func carryDown(_ sets: [SetEntry], from i: Int, old: SetEntry) -> [SetEntry] {
+        guard sets.indices.contains(i) else { return sets }
+        let new = sets[i]
+        var next = sets
+        for j in next.indices where j > i {
+            if old.weight != new.weight, next[j].weight == old.weight { next[j].weight = new.weight }
+            if old.reps != new.reps, next[j].reps == old.reps { next[j].reps = new.reps }
+            if old.seconds != new.seconds, next[j].seconds == old.seconds { next[j].seconds = new.seconds }
+        }
+        return next
+    }
+
+    /// The number box after this one in an exercise's sets: reps after weight, then the next
+    /// set's first box; nil after the last box of the last set.
+    public static func nextBox(set: Int, box: Int, of count: Int, kind: ExerciseKind) -> (set: Int, box: Int)? {
+        let boxes = kind.numberBoxes
+        if box + 1 < boxes { return (set, box + 1) }
+        if boxes > 0, set + 1 < count { return (set + 1, 0) }
+        return nil
+    }
+
     /// The set to pre-fill when "Add set" is tapped: a copy of this workout's last set, else the
     /// matching set from last time, else the first set from last time.
     public static func nextSet(current: [SetEntry], lastTime: [SetEntry]?) -> SetEntry {

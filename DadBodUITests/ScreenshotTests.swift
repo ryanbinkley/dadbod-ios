@@ -70,11 +70,12 @@ final class ScreenshotTests: XCTestCase {
 
         addSquat.tap()
         addSquat.tap()
+        XCTAssertTrue(app.buttons["Remove set 1 Smith Squat"].firstMatch.exists, "Each set has a remove button")
         sleep(1)
         snap("05-logging")
 
-        // Done ticks every set and moves to the next exercise.
-        tapVisible("Done Smith Squat", in: app)
+        // Next saves the sets as they're filled in and moves on to the next exercise.
+        tapVisible("Next Smith Squat", in: app)
         sleep(1)
         snap("05b-next-exercise")
 

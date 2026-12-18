@@ -5,6 +5,15 @@ import Foundation
 public enum ExerciseKind: String, Codable, CaseIterable, Sendable, Hashable {
     case weight, bodyweight, timed, checkoff
 
+    /// How many numbers a set has: weight and reps, reps, seconds, or none for a warm-up ticked off.
+    public var numberBoxes: Int {
+        switch self {
+        case .weight: 2
+        case .bodyweight, .timed: 1
+        case .checkoff: 0
+        }
+    }
+
     public var label: String {
         switch self {
         case .weight: "Weights"
@@ -254,6 +263,9 @@ public struct SetEntry: Codable, Hashable, Sendable {
 
     /// What to send back: the server numbers sets itself.
     public var upload: SetUpload { SetUpload(weight: weight, reps: reps, seconds: seconds, done: done) }
+
+    /// Anything typed or filled in: a weight, reps or seconds.
+    public var hasNumber: Bool { weight != nil || reps != nil || seconds != nil }
 }
 
 public struct SetUpload: Codable, Hashable, Sendable {
