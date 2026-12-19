@@ -168,7 +168,8 @@ public actor DemoBackend: Backend {
     public func shareWorkout(id: String, with ids: [String]) async throws -> Workout {
         guard let w = workoutStore[id], w.author.id == meId else { throw BackendError(status: 403, message: "Only the person who wrote this workout can share it") }
         let linked = Set((me.clients + me.trainers).map(\.id))
-        workoutStore[id]?.sharedWith = ids.filter { linked.contains($0) }
+        let keep = ids.filter { linked.contains($0) }
+        workoutStore[id]?.sharedWith = keep
         return try await workout(id: w.id)
     }
     public func saveWorkout(title: String, text: String, saved: Bool, items written: [InterpretedItem]) async throws -> Workout {
@@ -192,7 +193,9 @@ public actor DemoBackend: Backend {
         if w.author.id == meId {
             workoutStore[workoutId]?.saved = saved
         } else if !saved {
-            workoutStore[workoutId]?.sharedWith?.removeAll { $0 == meId }
+            let me = meId
+            let left = (workoutStore[workoutId]?.sharedWith ?? []).filter { $0 != me }
+            workoutStore[workoutId]?.sharedWith = left
         }
         return w
     }
@@ -239,8 +242,10 @@ public actor DemoBackend: Backend {
         let w = try await workout(id: workoutId)
         // Its author doing it with people shares it with them.
         if w.author.id == meId {
-            let more = ids.filter { $0 != meId && !(w.sharedWith ?? []).contains($0) }
-            workoutStore[w.id]?.sharedWith = (workoutStore[w.id]?.sharedWith ?? []) + more
+            let had = w.sharedWith ?? []
+            let me = meId
+            let all = had + ids.filter { $0 != me && !had.contains($0) }
+            workoutStore[w.id]?.sharedWith = all
         }
         let s = Session(id: nextId("s"), workoutId: w.id, title: w.title, date: date, createdBy: meId, createdAt: date + "T20:00:00Z",
                         finishedAt: nil, people: ids.compactMap { people[$0] },
