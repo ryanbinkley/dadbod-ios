@@ -98,9 +98,18 @@ test("a whole training day", async () => {
     ["Smith Squat", "alias"], ["Curtsy Step-Up", "alias"], ["Ham Curl", "alias"],
   ]);
 
-  // Ryan sees Jo's saved workout in his library.
+  // Jo's workout is hers until she shares it.
+  assert.deepEqual((await call(ryan.token, "GET", "/workouts")).data, []);
+  assert.equal((await call(ryan.token, "GET", `/workouts/${saved.data.id}`)).status, 404);
+  const shared = await call(jo.token, "PUT", `/workouts/${saved.data.id}/shares`, { people: [ryan.user.id, "someone-else"] });
+  assert.deepEqual(shared.data.sharedWith, [ryan.user.id], "only her own people");
+
+  // Ryan sees Jo's shared workout in his library; Sam doesn't.
   const lib = await call(ryan.token, "GET", "/workouts");
   assert.deepEqual(lib.data.map((w) => w.title), ["Leg day A"]);
+  assert.deepEqual(lib.data[0].sharedWith, [], "who else has it is Jo's business");
+  assert.deepEqual((await call(sam.token, "GET", "/workouts")).data, []);
+  assert.equal((await call(ryan.token, "PATCH", `/workouts/${saved.data.id}`, { title: "Mine now" })).status, 403);
 
   // A client can't start a session for someone else.
   const bad = await call(ryan.token, "POST", "/sessions", { workoutId: saved.data.id, people: [sam.user.id] });
@@ -347,4 +356,56 @@ test("a workout can be read without the AI", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.data.items.length, 1);
   assert.equal(r.data.items[0].source, "guess");
+});
+
+test("workouts are shared by the person who wrote them", async () => {
+  const kim = await signIn("Coach Wren");
+  const ann = await signIn("Client Ida");
+  const bo = await signIn("Client Otto");
+  for (const client of [ann, bo]) {
+    const inv = await call(kim.token, "POST", "/invites", { kind: "client" });
+    await call(client.token, "POST", "/invites/accept", { code: inv.data.code });
+  }
+  const items = [{ line: "Rows", exerciseId: null, name: "Cable Row", kind: "weight" }];
+  const w = (await call(kim.token, "POST", "/workouts", { title: "Back day", items })).data;
+  const titles = async (who) => (await call(who.token, "GET", "/workouts")).data.map((x) => x.title);
+
+  // Doing it with Ann shares it with her, not with Bo.
+  await call(kim.token, "POST", "/sessions", { workoutId: w.id, date: "2026-12-01", people: [ann.user.id] });
+  assert.deepEqual(await titles(ann), ["Back day"]);
+  assert.deepEqual(await titles(bo), []);
+  const mine = (await call(kim.token, "GET", "/workouts")).data.find((x) => x.id === w.id);
+  assert.deepEqual(mine.sharedWith, [ann.user.id]);
+  assert.equal(mine.lastDone, "2026-12-01");
+
+  // Ann's own workouts stay hers: Kim doesn't see them unless Ann shares.
+  const annsOwn = (await call(ann.token, "POST", "/workouts", { title: "Ann's arms", items })).data;
+  assert.deepEqual(await titles(kim), ["Back day"]);
+  await call(ann.token, "PUT", `/workouts/${annsOwn.id}/shares`, { people: [kim.user.id] });
+  assert.deepEqual((await titles(kim)).sort(), ["Ann's arms", "Back day"]);
+
+  // Someone it was shared with can't pass it on, but can start it for themselves.
+  assert.equal((await call(ann.token, "PUT", `/workouts/${w.id}/shares`, { people: [kim.user.id] })).status, 403);
+  const solo = await call(ann.token, "POST", "/sessions", { workoutId: w.id, date: "2026-12-02" });
+  assert.equal(solo.status, 200);
+
+  // Kim shares it with Bo too, then takes it back from Ann.
+  await call(kim.token, "PUT", `/workouts/${w.id}/shares`, { people: [bo.user.id] });
+  assert.deepEqual(await titles(bo), ["Back day"]);
+  assert.deepEqual(await titles(ann), ["Ann's arms"]);
+  assert.equal((await call(ann.token, "GET", `/workouts/${w.id}`)).status, 404);
+  assert.ok((await call(ann.token, "GET", `/sessions/${solo.data.id}`)).status === 200, "what Ann already did stays hers");
+
+  // Bo takes it out of his own Workouts: it's still Kim's, and still shared with nobody else.
+  const removed = await call(bo.token, "PATCH", `/workouts/${w.id}`, { saved: false });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await titles(bo), []);
+  assert.ok((await titles(kim)).includes("Back day"));
+
+  // Unlinking stops the sharing both ways.
+  await call(kim.token, "PUT", `/workouts/${w.id}/shares`, { people: [bo.user.id] });
+  await call(kim.token, "DELETE", `/people/${bo.user.id}`);
+  assert.deepEqual(await titles(bo), []);
+  const after = (await call(kim.token, "GET", "/workouts")).data.find((x) => x.id === w.id);
+  assert.deepEqual(after.sharedWith, []);
 });

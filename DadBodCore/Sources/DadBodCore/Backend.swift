@@ -29,7 +29,10 @@ public protocol Backend: Sendable {
     func workouts() async throws -> [WorkoutSummary]
     func workout(id: String) async throws -> Workout
     func saveWorkout(title: String, text: String, saved: Bool, items: [InterpretedItem]) async throws -> Workout
+    /// For a workout I wrote: false hides it from everyone. For one shared with me: takes it out of my Workouts.
     func setSaved(workoutId: String, saved: Bool) async throws -> Workout
+    /// For a workout I wrote: who else sees it (any of my trainers and clients). Replaces the list.
+    func shareWorkout(id: String, with people: [String]) async throws -> Workout
 
     func sessions(userId: String) async throws -> [SessionSummary]
     func session(id: String) async throws -> Session
@@ -191,6 +194,10 @@ public final class APIClient: Backend, @unchecked Sendable {
     public func setSaved(workoutId: String, saved: Bool) async throws -> Workout {
         struct B: Encodable { var saved: Bool }
         return try await send("PATCH", "workouts/\(workoutId)", body: B(saved: saved))
+    }
+    public func shareWorkout(id: String, with people: [String]) async throws -> Workout {
+        struct B: Encodable { var people: [String] }
+        return try await send("PUT", "workouts/\(id)/shares", body: B(people: people))
     }
 
     public func sessions(userId: String) async throws -> [SessionSummary] { try await send("GET", "sessions", query: ["user": userId]) }

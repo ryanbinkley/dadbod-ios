@@ -103,6 +103,10 @@ final class ServerTests: XCTestCase {
         items[2].name = "Box Jump \(tag)"
         let workout = try await trainer.saveWorkout(title: "Test \(tag)", text: "", saved: true, items: items)
         XCTAssertEqual(workout.items.count, 3)
+        let before = try await client.workouts()
+        XCTAssertFalse(before.contains { $0.id == workout.id }, "a workout is its author's until shared")
+        let shared = try await trainer.shareWorkout(id: workout.id, with: [c.user.id])
+        XCTAssertEqual(shared.sharedWith, [c.user.id])
         let library = try await client.workouts()
         XCTAssertTrue(library.contains { $0.id == workout.id })
 
@@ -304,5 +308,33 @@ final class EmptyWorkoutTests: XCTestCase {
         XCTAssertEqual(w.items.map(\.exercise.name), ["Glute Thrusters"])
         let saved = try await demo.workouts()
         XCTAssertTrue(saved.contains { $0.id == workoutId })
+    }
+}
+
+final class WorkoutSharingTests: XCTestCase {
+    func testAWorkoutIsSeenByItsAuthorAndWhoItsSharedWith() async throws {
+        let jo = DemoBackend(today: "2026-12-10", asUser: "jo")
+        let mine = try await jo.workouts()
+        XCTAssertEqual(mine.first?.sharedWith?.sorted(), ["u-ryan", "u-sam"], "Jo sees who has her workout")
+
+        let ryan = DemoBackend(today: "2026-12-10", asUser: "ryan")
+        let theirs = try await ryan.workouts()
+        XCTAssertEqual(theirs.map(\.title), ["Leg day A"])
+        XCTAssertEqual(theirs.first?.sharedWith, [], "who else has it is Jo's business")
+        do {
+            _ = try await ryan.shareWorkout(id: "w-legs", with: ["u-jo"])
+            XCTFail("only its author shares it")
+        } catch let e as BackendError { XCTAssertEqual(e.status, 403) }
+
+        // Taken out of Ryan's Workouts, it's still Jo's.
+        _ = try await ryan.setSaved(workoutId: "w-legs", saved: false)
+        let left = try await ryan.workouts()
+        XCTAssertTrue(left.isEmpty)
+    }
+
+    func testOnlyLinkedPeopleCanBeSharedWith() async throws {
+        let jo = DemoBackend(today: "2026-12-10", asUser: "jo")
+        let w = try await jo.shareWorkout(id: "w-legs", with: ["u-sam", "u-stranger"])
+        XCTAssertEqual(w.sharedWith, ["u-sam"])
     }
 }

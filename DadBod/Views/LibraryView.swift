@@ -1,7 +1,7 @@
 import DadBodCore
 import SwiftUI
 
-/// Saved workouts, Jo's and your own, to do again with anyone.
+/// Workouts you wrote, and ones your trainer or clients shared with you, to do again.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
@@ -27,7 +27,7 @@ struct LibraryView: View {
                     .accessibilityIdentifier("Exercise list")
                 }
                 if loaded && workouts.isEmpty {
-                    Text("Every workout you write shows up here, ready to do again.")
+                    Text("Every workout you write shows up here, ready to do again, and so do ones your trainer shares with you.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(workouts) { w in
@@ -37,6 +37,7 @@ struct LibraryView: View {
                             HStack(spacing: 6) {
                                 Text("\(w.exercises) exercises")
                                 if w.author.id != model.me?.user.id { Text("· by \(w.author.displayName)") }
+                                if let shared = sharedLabel(w) { Text("· \(shared)") }
                                 if let d = w.lastDone { Text("· last done \(Day.friendly(d))") }
                             }
                             .font(.caption).foregroundStyle(.secondary)
@@ -68,6 +69,13 @@ struct LibraryView: View {
         do { workouts = try await model.backend.workouts(); loaded = true }
         catch { self.error = model.handle(error) }
     }
+
+    /// On my own workouts: who else has it ("shared with Ryan", "shared with 3").
+    private func sharedLabel(_ w: WorkoutSummary) -> String? {
+        guard let ids = w.sharedWith, !ids.isEmpty, let me = model.me, w.author.id == me.user.id else { return nil }
+        let names = ids.compactMap { (id: String) in me.linked.first { $0.id == id }?.displayName }
+        return names.count == ids.count && ids.count <= 2 ? "shared with " + names.joined(separator: " and ") : "shared with \(ids.count)"
+    }
 }
 
 /// A saved workout: its exercises, and Start for anyone.
@@ -81,12 +89,14 @@ struct WorkoutDetailView: View {
     @State private var startedId: String?
     @State private var working = false
     @State private var error: String?
+    /// Who else sees it, for a workout I wrote.
+    @State private var shared: Set<String> = []
 
     var body: some View {
         Form {
             if let w = workout {
                 Section {
-                    Text(w.author.id == model.me?.user.id ? "Written by you" : "Written by \(w.author.displayName)")
+                    Text(w.author.id == model.me?.user.id ? "Written by you" : "Shared with you by \(w.author.displayName)")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(WorkoutSection.allCases, id: \.self) { part in
@@ -105,6 +115,9 @@ struct WorkoutDetailView: View {
                             ScoreboardHeader(title: "\(part.label) · \(these.count)")
                         }
                     }
+                }
+                if let me = model.me, w.author.id == me.user.id, !me.linked.isEmpty {
+                    shareSection(me)
                 }
                 if let me = model.me {
                     Section("Who") {
@@ -137,6 +150,12 @@ struct WorkoutDetailView: View {
                 }
                 Section {
                     Button("Remove from Workouts", role: .destructive) { Task { await unsave() } }
+                } footer: {
+                    if w.author.id != model.me?.user.id {
+                        Text("Takes it out of your Workouts. \(w.author.displayName) still has it.")
+                    } else if !shared.isEmpty {
+                        Text("Removes it for the people you shared it with too.")
+                    }
                 }
             } else {
                 ProgressView()
@@ -145,7 +164,11 @@ struct WorkoutDetailView: View {
         .navigationTitle(workout?.title ?? "")
         .navigationDestination(item: $startedId) { SessionView(sessionId: $0) }
         .task {
-            do { workout = try await model.backend.workout(id: workoutId) } catch { self.error = model.handle(error) }
+            do {
+                let w = try await model.backend.workout(id: workoutId)
+                workout = w
+                shared = Set(w.sharedWith ?? [])
+            } catch { self.error = model.handle(error) }
             if people.isEmpty, let id = model.me?.user.id { people = [id] }
         }
         .errorAlert($error)
@@ -160,6 +183,43 @@ struct WorkoutDetailView: View {
             model.changes += 1
             startedId = s.id
         } catch { self.error = model.handle(error) }
+    }
+
+    /// Tick who else sees it: they find it in their Workouts and can do it on their own.
+    private func shareSection(_ me: Me) -> some View {
+        Section {
+            ForEach(me.linked) { (p: Person) in
+                Button { Task { await toggleShare(p.id) } } label: {
+                    HStack {
+                        Text(p.displayName)
+                        Spacer()
+                        if shared.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                    }
+                }
+                .tint(.primary)
+                .accessibilityIdentifier("Share with \(p.displayName)")
+            }
+        } header: {
+            Text("Shared with")
+        } footer: {
+            Text(shared.isEmpty
+                 ? "Only you see this workout. Tick who should have it in their Workouts."
+                 : "They have it in their Workouts and can do it on their own. People you do it with get it too.")
+        }
+    }
+
+    private func toggleShare(_ id: String) async {
+        let before = shared
+        if shared.contains(id) { shared.remove(id) } else { shared.insert(id) }
+        do {
+            let w = try await model.backend.shareWorkout(id: workoutId, with: Array(shared))
+            workout = w
+            shared = Set(w.sharedWith ?? [])
+            model.changes += 1
+        } catch {
+            shared = before
+            self.error = model.handle(error)
+        }
     }
 
     private func unsave() async {

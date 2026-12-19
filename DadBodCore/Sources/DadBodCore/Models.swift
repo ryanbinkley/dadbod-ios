@@ -62,6 +62,11 @@ public struct Me: Codable, Hashable, Sendable {
     /// Me first, then my clients: the people I can start workouts for and see progress of.
     public var people: [Person] { [user] + clients }
     public var isTrainer: Bool { !clients.isEmpty }
+    /// My clients, then my trainers: who I can share a workout with.
+    public var linked: [Person] {
+        var seen = Set<String>()
+        return (clients + trainers).filter { $0.id != user.id && seen.insert($0.id).inserted }
+    }
 }
 
 public struct SignInResult: Codable, Sendable {
@@ -239,6 +244,8 @@ public struct Workout: Codable, Hashable, Identifiable, Sendable {
     public var createdAt: String
     public var updatedAt: String
     public var items: [WorkoutItem]
+    /// Who it's shared with besides its author (ids). Only its author is told; empty for anyone else.
+    public var sharedWith: [String]?
 }
 
 public struct WorkoutSummary: Codable, Hashable, Identifiable, Sendable {
@@ -248,6 +255,8 @@ public struct WorkoutSummary: Codable, Hashable, Identifiable, Sendable {
     public var author: Person
     public var exercises: Int
     public var lastDone: String?
+    /// Who it's shared with besides its author (ids). Only its author is told; empty for anyone else.
+    public var sharedWith: [String]?
 }
 
 public struct SetEntry: Codable, Hashable, Sendable {

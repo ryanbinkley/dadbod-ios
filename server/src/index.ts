@@ -138,16 +138,37 @@ async function workoutJson(env: Env, id: string) {
   };
 }
 
-/** Workouts I can use: mine, my trainers' and my clients'. */
+/** Workouts I can use: ones I wrote, and ones shared with me. */
 async function canUseWorkout(env: Env, userId: string, workoutId: string) {
   const w = await env.DB.prepare("SELECT author_id FROM workouts WHERE id = ?").bind(workoutId).first<{ author_id: string }>();
   if (!w) throw new HttpError(404, "No such workout");
   if (w.author_id === userId) return w;
-  const linked = await env.DB.prepare(
-    "SELECT 1 FROM coaching WHERE (trainer_id = ? AND client_id = ?) OR (trainer_id = ? AND client_id = ?)",
-  ).bind(w.author_id, userId, userId, w.author_id).first();
-  if (!linked) throw new HttpError(404, "No such workout");
+  const shared = await env.DB.prepare("SELECT 1 FROM workout_shares WHERE workout_id = ? AND user_id = ?").bind(workoutId, userId).first();
+  if (!shared) throw new HttpError(404, "No such workout");
   return w;
+}
+
+/** Who a workout is shared with: only its author is told. */
+async function sharedWith(env: Env, workoutId: string): Promise<string[]> {
+  const { results } = await env.DB.prepare("SELECT user_id FROM workout_shares WHERE workout_id = ? ORDER BY created_at")
+    .bind(workoutId).all<{ user_id: string }>();
+  return results.map((r) => r.user_id);
+}
+
+async function workoutFor(env: Env, viewer: string, workoutId: string) {
+  const w = await workoutJson(env, workoutId);
+  return { ...w, sharedWith: w.author.id === viewer ? await sharedWith(env, workoutId) : [] };
+}
+
+/**
+ * When a workout's author does it with other people, it's shared with them too, so it's in their
+ * Workouts to do again. (Someone it was shared with can't pass it on this way.)
+ */
+function shareWithPeopleDoingIt(env: Env, starter: string, workoutId: string | null, people: string[]) {
+  if (!workoutId) return [];
+  return people.filter((p) => p !== starter).map((p) => env.DB.prepare(
+    "INSERT OR IGNORE INTO workout_shares (workout_id, user_id, created_at) SELECT id, ?, ? FROM workouts WHERE id = ? AND author_id = ?",
+  ).bind(p, now(), workoutId, starter));
 }
 
 async function saveWorkout(env: Env, userId: string, b: { title?: string; text?: string; saved?: boolean; items?: ItemIn[] }) {
@@ -202,6 +223,7 @@ async function repeatSession(env: Env, userId: string, fromId: string, b: { date
        SELECT ?, position, exercise_id, line, prescription, kind, section FROM session_items WHERE session_id = ?`,
     ).bind(id, fromId),
     ...people.slice(0, 20).map((p) => env.DB.prepare("INSERT INTO session_people (session_id, user_id) VALUES (?, ?)").bind(id, p)),
+    ...shareWithPeopleDoingIt(env, userId, src.workout_id, people.slice(0, 20)),
   ]);
   return sessionJson(env, id);
 }
@@ -223,6 +245,7 @@ async function startSession(env: Env, userId: string, b: { workoutId?: string; d
     ...w.items.map((i) => env.DB.prepare("INSERT INTO session_items (session_id, position, exercise_id, line, prescription, kind, section) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(id, i.position, i.exercise.id, i.line, i.prescription, i.lineKind, sectionOf(i.section))),
     ...people.map((p) => env.DB.prepare("INSERT INTO session_people (session_id, user_id) VALUES (?, ?)").bind(id, p)),
+    ...shareWithPeopleDoingIt(env, userId, workoutId, people),
   ];
   await env.DB.batch(stmts);
   return sessionJson(env, id);
@@ -357,6 +380,10 @@ async function saveAsWorkout(env: Env, userId: string, sessionId: string) {
       "INSERT INTO workout_items (workout_id, position, exercise_id, line, prescription, kind, section) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(id, n, i.exercise_id, i.line, i.prescription, i.kind, i.section)),
     env.DB.prepare("UPDATE sessions SET workout_id = ? WHERE id = ?").bind(id, sessionId),
+    // Everyone who did it has it to do again.
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO workout_shares (workout_id, user_id, created_at) SELECT ?, user_id, ? FROM session_people WHERE session_id = ? AND user_id != ?",
+    ).bind(id, t, sessionId, s.created_by ?? userId),
   ]);
 }
 
@@ -457,6 +484,7 @@ route("DELETE", "/me", async (_r, env, _p, u) => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sets WHERE user_id = ?").bind(u),
     env.DB.prepare("DELETE FROM session_people WHERE user_id = ?").bind(u),
+    env.DB.prepare("DELETE FROM workout_shares WHERE user_id = ? OR workout_id IN (SELECT id FROM workouts WHERE author_id = ?)").bind(u, u),
     env.DB.prepare("DELETE FROM workout_items WHERE workout_id IN (SELECT id FROM workouts WHERE author_id = ?)").bind(u),
     env.DB.prepare("UPDATE sessions SET workout_id = NULL WHERE workout_id IN (SELECT id FROM workouts WHERE author_id = ?)").bind(u),
     env.DB.prepare("DELETE FROM workouts WHERE author_id = ?").bind(u),
@@ -513,6 +541,8 @@ async function takeOver(env: Env, u: string, placeholder: string) {
     q("UPDATE OR IGNORE session_people SET user_id = ? WHERE user_id = ?", u, placeholder),
     q("UPDATE OR IGNORE sets SET user_id = ? WHERE user_id = ?", u, placeholder),
     q("UPDATE workouts SET author_id = ? WHERE author_id = ?", u, placeholder),
+    q("UPDATE OR IGNORE workout_shares SET user_id = ? WHERE user_id = ?", u, placeholder),
+    q("DELETE FROM workout_shares WHERE user_id = ? OR (user_id = ? AND workout_id IN (SELECT id FROM workouts WHERE author_id = ?))", placeholder, u, u),
     q("UPDATE sessions SET created_by = ? WHERE created_by = ?", u, placeholder),
     q("UPDATE exercises SET created_by = ? WHERE created_by = ?", u, placeholder),
     q("UPDATE invites SET from_user = ? WHERE from_user = ?", u, placeholder),
@@ -523,8 +553,15 @@ async function takeOver(env: Env, u: string, placeholder: string) {
 }
 
 route("DELETE", "/people/:id", async (_r, env, p, u) => {
-  await env.DB.prepare("DELETE FROM coaching WHERE (trainer_id = ? AND client_id = ?) OR (trainer_id = ? AND client_id = ?)")
-    .bind(u, p[0], p[0], u).run();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM coaching WHERE (trainer_id = ? AND client_id = ?) OR (trainer_id = ? AND client_id = ?)")
+      .bind(u, p[0], p[0], u),
+    // Unlinked, they stop seeing each other's workouts too.
+    env.DB.prepare(
+      `DELETE FROM workout_shares WHERE (user_id = ? AND workout_id IN (SELECT id FROM workouts WHERE author_id = ?))
+                                     OR (user_id = ? AND workout_id IN (SELECT id FROM workouts WHERE author_id = ?))`,
+    ).bind(p[0], u, u, p[0]),
+  ]);
   return me(env, u);
 });
 
@@ -611,26 +648,51 @@ route("GET", "/workouts", async (_r, env, _p, u) => {
   const { results } = await env.DB.prepare(
     `SELECT w.id, w.title, w.updated_at, u.id AS author_id, u.name AS author_name,
             (SELECT COUNT(*) FROM workout_items i WHERE i.workout_id = w.id) AS exercises,
-            (SELECT MAX(s.date) FROM sessions s WHERE s.workout_id = w.id) AS last_done
+            -- When I last did it (or ran it for someone), not when anyone else did.
+            (SELECT MAX(s.date) FROM sessions s WHERE s.workout_id = w.id AND (s.created_by = ?
+               OR EXISTS (SELECT 1 FROM session_people sp WHERE sp.session_id = s.id AND sp.user_id = ?))) AS last_done,
+            CASE WHEN w.author_id = ? THEN (SELECT group_concat(k.user_id) FROM workout_shares k WHERE k.workout_id = w.id) END AS shared_with
      FROM workouts w JOIN users u ON u.id = w.author_id
      WHERE w.saved = 1 AND (w.author_id = ?
-       OR w.author_id IN (SELECT trainer_id FROM coaching WHERE client_id = ?)
-       OR w.author_id IN (SELECT client_id FROM coaching WHERE trainer_id = ?))
+       OR w.id IN (SELECT workout_id FROM workout_shares WHERE user_id = ?))
      ORDER BY w.updated_at DESC`,
-  ).bind(u, u, u).all<Record<string, unknown>>();
+  ).bind(u, u, u, u, u).all<Record<string, unknown>>();
   return results.map((w) => ({
     id: w.id, title: w.title, updatedAt: w.updated_at, author: { id: w.author_id, name: w.author_name },
     exercises: w.exercises, lastDone: w.last_done,
+    sharedWith: typeof w.shared_with === "string" && w.shared_with ? w.shared_with.split(",") : [],
   }));
 });
 route("POST", "/workouts", async (r, env, _p, u) => saveWorkout(env, u, await body(r)));
-route("GET", "/workouts/:id", async (_r, env, p, u) => { await canUseWorkout(env, u, p[0]); return workoutJson(env, p[0]); });
+route("GET", "/workouts/:id", async (_r, env, p, u) => { await canUseWorkout(env, u, p[0]); return workoutFor(env, u, p[0]); });
 route("PATCH", "/workouts/:id", async (r, env, p, u) => {
-  await canUseWorkout(env, u, p[0]);
+  const w = await canUseWorkout(env, u, p[0]);
   const b = await body<{ title?: string; saved?: boolean }>(r);
+  if (w.author_id !== u) {
+    // Someone it was shared with can take it out of their own Workouts, and change nothing else.
+    if (b.saved === false && b.title === undefined) {
+      await env.DB.prepare("DELETE FROM workout_shares WHERE workout_id = ? AND user_id = ?").bind(p[0], u).run();
+      return workoutFor(env, u, p[0]);
+    }
+    throw new HttpError(403, "Only the person who wrote this workout can change it");
+  }
   if (b.title !== undefined) await env.DB.prepare("UPDATE workouts SET title = ?, updated_at = ? WHERE id = ?").bind(str(b.title, "Title", 80), now(), p[0]).run();
   if (b.saved !== undefined) await env.DB.prepare("UPDATE workouts SET saved = ?, updated_at = ? WHERE id = ?").bind(b.saved ? 1 : 0, now(), p[0]).run();
-  return workoutJson(env, p[0]);
+  return workoutFor(env, u, p[0]);
+});
+/** Who sees a workout besides its author: any of their trainers and clients. Replaces the list. */
+route("PUT", "/workouts/:id/shares", async (r, env, p, u) => {
+  const w = await canUseWorkout(env, u, p[0]);
+  if (w.author_id !== u) throw new HttpError(403, "Only the person who wrote this workout can share it");
+  const b = await body<{ people?: unknown }>(r);
+  const wanted = Array.isArray(b.people) ? [...new Set(b.people.filter((x): x is string => typeof x === "string"))] : [];
+  const linked = new Set([...(await clientsOf(env, u)), ...(await trainersOf(env, u))].map((x) => x.id));
+  const people = wanted.filter((x) => linked.has(x)).slice(0, 200);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM workout_shares WHERE workout_id = ?").bind(p[0]),
+    ...people.map((x) => env.DB.prepare("INSERT INTO workout_shares (workout_id, user_id, created_at) VALUES (?, ?, ?)").bind(p[0], x, now())),
+  ]);
+  return workoutFor(env, u, p[0]);
 });
 
 route("GET", "/sessions", async (r, env, _p, u) => {
