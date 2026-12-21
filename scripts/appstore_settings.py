@@ -6,7 +6,8 @@
   --content-rights  No third-party content.
   --no-china     Not sold in China mainland (which asks for a security assessment and an AI filing).
   --submit       Sends the prepared version to App Review (only when the person says so).
-  --status       Says where each App Store version and review submission stands (changes nothing).
+  --status       Says where each App Store version and review submission stands, with the build,
+                 submission items and app info behind them (changes nothing).
   COPYRIGHT=...  (environment) the copyright line on the version being prepared.
 
 Reads ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and BUNDLE_ID from the environment. Prints only states.
@@ -249,6 +250,46 @@ def main() -> None:
                                            "fields[reviewSubmissions]": "state,submittedDate"})["data"]
         for r in subs:
             print(f"Review submission: {r['attributes'].get('state')} (sent {r['attributes'].get('submittedDate')})")
+        details(app_id, versions, subs)
+
+
+def details(app_id: str, versions: list, subs: list) -> None:
+    """A closer, read-only look for when a review seems stuck. Prints states only, never names."""
+    def safe(label, fn):
+        try:
+            fn()
+        except Exception as e:  # one missing piece shouldn't hide the rest
+            print(f"{label}: couldn't read ({type(e).__name__})")
+
+    for v in versions:
+        def one(v=v):
+            a = get(f"appStoreVersions/{v['id']}")["data"]["attributes"]
+            print(f"Version {a.get('versionString')}: appVersionState={a.get('appVersionState')} "
+                  f"created={a.get('createdDate')} downloadable={a.get('downloadable')}")
+            b = get(f"appStoreVersions/{v['id']}/build").get("data")
+            if b:
+                ba = b["attributes"]
+                print(f"  build {ba.get('version')}: processing={ba.get('processingState')} expired={ba.get('expired')} "
+                      f"encryption={ba.get('usesNonExemptEncryption')}")
+            else:
+                print("  no build attached")
+        safe(f"Version {v['attributes'].get('versionString')}", one)
+    for r in subs:
+        def items(r=r):
+            got = get(f"reviewSubmissions/{r['id']}/items", limit="10")["data"]
+            for it in got:
+                rel = it.get("relationships", {})
+                kinds = [k for k, x in rel.items() if isinstance(x, dict) and x.get("data")]
+                print(f"  submission item: {it['attributes'].get('state')} ({', '.join(kinds) or 'kind not shown'})")
+            if not got:
+                print("  submission has no items")
+        safe("Submission items", items)
+    def infos():
+        for i in get(f"apps/{app_id}/appInfos")["data"]:
+            a = i["attributes"]
+            print(f"App info: state={a.get('state')} appStoreState={a.get('appStoreState')} "
+                  f"ageRating={a.get('appStoreAgeRating')}")
+    safe("App info", infos)
 
 
 if __name__ == "__main__":
