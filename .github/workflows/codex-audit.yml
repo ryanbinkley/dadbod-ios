@@ -176,7 +176,7 @@ jobs:
 
       - name: Send security findings to the Security tab
         if: steps.file.outputs.sarif == 'true'
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: codex-audit.sarif
           category: codex-audit
