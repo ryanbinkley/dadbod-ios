@@ -1,0 +1,182 @@
+name: Codex audit
+
+# Once a week Codex (OpenAI) reads the whole repository and reports up to 10 problems. Each new finding
+# becomes an issue labeled "codex-audit". On a public repository, security findings are not put in public
+# issues: they go to the Security tab (code scanning), which only people with write access can see.
+#
+# Setup: add the repository secret OPENAI_API_KEY (Settings > Secrets and variables > Actions). Until it is
+# there, this workflow skips itself. Run it by hand from Actions > Codex audit > Run workflow.
+#
+# Triage: close an issue as "not planned" to dismiss a finding for good; close it as completed once fixed
+# (if the problem comes back, it is reported again).
+
+on:
+  schedule:
+    - cron: "57 15 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: codex-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit with Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      result: ${{ steps.codex.outputs.final-message }}
+    steps:
+      - name: Check for the API key
+        id: key
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::warning::OPENAI_API_KEY is not set, so the audit is skipped. Add it under Settings > Secrets and variables > Actions."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.key.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+
+      - name: List findings already reported
+        if: steps.key.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .codex-audit
+          {
+            echo "# Already reported (do not report again)"
+            gh issue list --repo "$GITHUB_REPOSITORY" --label codex-audit --state all --limit 200 \
+              --json title,state --jq '.[] | "- [\(.state)] \(.title)"' || true
+          } > .codex-audit/open-issues.md
+
+      - name: Run Codex
+        id: codex
+        if: steps.key.outputs.ready == 'true'
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          prompt-file: .github/codex/audit-prompt.md
+          output-schema-file: .github/codex/audit-schema.json
+          sandbox: read-only
+
+  report:
+    name: File findings
+    needs: audit
+    if: needs.audit.outputs.result != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: File issues
+        id: file
+        uses: actions/github-script@v7
+        env:
+          RESULT: ${{ needs.audit.outputs.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const isPublic = context.payload.repository ? !context.payload.repository.private
+              : !(await github.rest.repos.get({ owner, repo })).data.private;
+
+            let result;
+            try { result = JSON.parse(process.env.RESULT); }
+            catch (e) { core.setFailed('Codex did not return JSON: ' + process.env.RESULT.slice(0, 500)); return; }
+            const order = { critical: 0, high: 1, medium: 2, low: 3 };
+            const findings = (result.findings || [])
+              .sort((a, b) => order[a.severity] - order[b.severity]).slice(0, 10);
+
+            for (const [name, color] of [['codex-audit', '5319e7'], ['severity: critical', 'b60205'],
+                ['severity: high', 'd93f0b'], ['severity: medium', 'fbca04'], ['severity: low', 'c2e0c6']]) {
+              try { await github.rest.issues.createLabel({ owner, repo, name, color }); } catch (e) {}
+            }
+
+            // A finding is the same as an earlier one if file and title match. Open ones and ones closed as
+            // "not planned" are never filed again; ones closed as completed are, if Codex sees them again.
+            const key = f => (f.file + '|' + f.title).toLowerCase().replace(/[^a-z0-9|/._-]+/g, ' ').trim();
+            const earlier = await github.paginate(github.rest.issues.listForRepo,
+              { owner, repo, labels: 'codex-audit', state: 'all', per_page: 100 });
+            const seen = new Set();
+            for (const i of earlier) {
+              const m = (i.body || '').match(/<!-- codex-audit-key: (.*?) -->/);
+              if (m && (i.state === 'open' || i.state_reason === 'not_planned')) seen.add(m[1]);
+            }
+
+            const sarif = [];
+            const filed = [];
+            const server = context.serverUrl + '/' + owner + '/' + repo;
+            for (const f of findings) {
+              if (isPublic && f.category === 'security') { sarif.push(f); continue; }
+              const k = key(f);
+              if (seen.has(k)) continue;
+              const link = `${server}/blob/${context.sha}/${f.file}#L${f.line}`;
+              const body = [
+                `**Severity:** ${f.severity} · **Category:** ${f.category}`,
+                `**Where:** [\`${f.file}:${f.line}\`](${link})`,
+                '', '### Problem', f.problem,
+                '', '### How it goes wrong', f.failure_scenario,
+                '', '### Suggested fix', f.suggested_fix,
+                '', '---',
+                `_Found by the weekly Codex audit ([run](${server}/actions/runs/${context.runId})). ` +
+                'Close as **not planned** to dismiss it for good._',
+                `<!-- codex-audit-key: ${k} -->`,
+              ].join('\n');
+              const issue = await github.rest.issues.create({ owner, repo, title: f.title, body,
+                labels: ['codex-audit', `severity: ${f.severity}`] });
+              filed.push(`- #${issue.data.number} (${f.severity}) ${f.title}`);
+              seen.add(k);
+            }
+
+            // Public repository: security findings go to code scanning, visible only to people with write access.
+            if (sarif.length) {
+              const levels = { critical: 'error', high: 'error', medium: 'warning', low: 'note' };
+              const log = {
+                version: '2.1.0',
+                $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+                runs: [{
+                  tool: { driver: { name: 'Codex audit', informationUri: 'https://github.com/openai/codex-action',
+                    rules: sarif.map((f, n) => ({ id: 'codex-' + key(f).replace(/[^a-z0-9]+/g, '-').slice(0, 80),
+                      shortDescription: { text: f.title }, properties: { tags: ['security'] } })) } },
+                  results: sarif.map(f => ({
+                    ruleId: 'codex-' + key(f).replace(/[^a-z0-9]+/g, '-').slice(0, 80),
+                    level: levels[f.severity] || 'warning',
+                    message: { text: `${f.title}\n\nProblem: ${f.problem}\n\nHow it goes wrong: ${f.failure_scenario}\n\nSuggested fix: ${f.suggested_fix}` },
+                    locations: [{ physicalLocation: { artifactLocation: { uri: f.file },
+                      region: { startLine: Math.max(1, f.line || 1) } } }],
+                  })),
+                }],
+              };
+              fs.writeFileSync('codex-audit.sarif', JSON.stringify(log));
+              core.setOutput('sarif', 'true');
+            }
+
+            const lines = [`## Codex audit`, '', result.summary || '', '',
+              `${findings.length} finding(s); ${filed.length} new issue(s).`, ...filed];
+            if (sarif.length) lines.push('', `${sarif.length} security finding(s) sent to the Security tab (not shown here).`);
+            await core.summary.addRaw(lines.join('\n')).write();
+
+      - name: Send security findings to the Security tab
+        if: steps.file.outputs.sarif == 'true'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: codex-audit.sarif
+          category: codex-audit
