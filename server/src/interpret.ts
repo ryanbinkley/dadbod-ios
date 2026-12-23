@@ -60,7 +60,9 @@ const Output = z.object({
   items: z.array(
     z.object({
       index: z.number().int(),
-      match_id: z.string().nullable(),
+      // The description keeps this as `anyOf` in the JSON Schema, the form Claude's docs list as supported;
+      // zod would otherwise shorten it to `"type": ["string", "null"]`.
+      match_id: z.union([z.string().describe("An id from exercise_list"), z.null()]),
       name: z.string(),
       kind: z.enum(["weight", "bodyweight", "timed", "checkoff"]),
       body_part: z.enum(TAGS.bodyPart),
