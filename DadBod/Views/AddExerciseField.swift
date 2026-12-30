@@ -21,6 +21,8 @@ struct AddExerciseField: View {
     var autoFocus = false
     /// Adds it; true if that worked (the box is cleared).
     var add: (ExercisePick) async -> Bool
+    /// Told when the box gets or loses the keyboard (a workout scrolls it up above the keyboard).
+    var onFocus: (Bool) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
     @State private var text = ""
@@ -46,6 +48,7 @@ struct AddExerciseField: View {
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(focused ? Theme.gold.opacity(0.7) : Color.white.opacity(0.1), lineWidth: 1))
+        .onChange(of: focused) { (_: Bool, isFocused: Bool) in onFocus(isFocused) }
         .task { await loadList() }
         .task {
             guard autoFocus else { return }

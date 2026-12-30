@@ -23,6 +23,8 @@ struct SessionView: View {
     @State private var jump: Jump?
     /// "person|position" of exercises whose sets were all removed: they don't fill in from last time again.
     @State private var cleared: Set<String> = []
+    /// The "Add an exercise" box has the keyboard: room is made under it for its suggestions.
+    @State private var addFocused = false
 
     private enum Jump: Equatable { case row(SetField), past(Int) }
 
@@ -72,6 +74,10 @@ struct SessionView: View {
                 }
                 footer(s)
                     .id(Self.footerId)
+                if addFocused {
+                    // Room to scroll the box up to the top, so it and its suggestions sit above the keyboard.
+                    Color.clear.frame(height: 360)
+                }
             }
             .padding()
         }
@@ -414,6 +420,7 @@ struct SessionView: View {
     }
 
     private static let footerId = -1
+    private static let addId = -2
 
     /// Brings the next exercise (or, after the last, the Finish button) to the top of the screen.
     private func scrollToNext(after position: Int, in s: Session, proxy: ScrollViewProxy) {
@@ -445,11 +452,27 @@ struct SessionView: View {
                 Text("Type an exercise and press return. Add the next one whenever you're ready.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            AddExerciseField(autoFocus: s.items.isEmpty) { (pick: ExercisePick) async -> Bool in
-                let ok = await add(pick)
-                if ok { scrollToNewest(proxy: proxy) }
-                return ok
-            }
+            AddExerciseField(autoFocus: s.items.isEmpty,
+                             add: { (pick: ExercisePick) async -> Bool in
+                                 let ok = await add(pick)
+                                 if ok { scrollToNewest(proxy: proxy) }
+                                 return ok
+                             },
+                             onFocus: { (focused: Bool) in
+                                 addFocused = focused
+                                 // An empty workout's box is already near the top.
+                                 if focused, !s.items.isEmpty { scrollToAddField(proxy: proxy) }
+                             })
+        }
+        .id(Self.addId)
+    }
+
+    /// Typing in the "Add an exercise" box: bring it up to the top of the screen, above the
+    /// keyboard, with the suggestions showing under it.
+    private func scrollToAddField(proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000) // once the keyboard is up
+            withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(Self.addId, anchor: .top) }
         }
     }
 
