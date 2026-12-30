@@ -49,7 +49,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UIUserInterfaceStyle: Dark
         NSHealthUpdateUsageDescription: DadBod saves the workouts you log to Apple Health, as strength training with when they started and ended.
-        NSHealthShareUsageDescription: DadBod doesn't read anything from Apple Health. It only saves the workouts you log.
+        NSHealthShareUsageDescription: DadBod looks at the workouts in Apple Health only so it doesn't save one twice, when your Apple Watch or another app already saved it.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DADBOD_BUNDLE_ID)

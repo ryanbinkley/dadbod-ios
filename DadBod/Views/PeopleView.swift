@@ -61,7 +61,7 @@ struct PeopleView: View {
                         } header: { Text("Apple Health") } footer: {
                             Text(healthRefused
                                  ? "Apple Health didn't allow it. In the Health app, tap your picture, then Apps › DadBod, and turn on Workouts."
-                                 : "Each workout you log is saved to Apple Health as strength training, with when it started and ended. For one already logged, use ⋯ › Save to Apple Health on it. DadBod doesn't read anything from Health.")
+                                 : "Each workout you log is saved to Apple Health as strength training, with when it started and ended. If your Apple Watch or another app saves the same workout, DadBod's copy is left out, so it's not there twice. For one already logged, use ⋯ › Save to Apple Health on it.")
                         }
                     }
 

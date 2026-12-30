@@ -78,9 +78,10 @@ workouts you do together, the sets logged in them, and your progress. Nobody els
 
 <h2>Apple Health</h2>
 <p>If you turn on <em>Save workouts to Apple Health</em> (in People), DadBod saves each workout you log to
-Apple Health on your iPhone, as strength training with when it started and ended. DadBod doesn't read
-anything from Apple Health, and nothing from Health is sent to DadBod's server or anyone else. You can
-turn it off in the app, or in the Health app.</p>
+Apple Health on your iPhone, as strength training with when it started and ended. The only thing it
+reads from Apple Health is your workouts, so it doesn't save one twice when your Apple Watch or another
+app already saved it. Nothing from Health is sent to DadBod's server or anyone else. You can turn it off
+in the app, or in the Health app.</p>
 
 <h2>Deleting your information</h2>
 <p>In the app, go to People › Delete my account. That removes your account, your sets and the workouts you

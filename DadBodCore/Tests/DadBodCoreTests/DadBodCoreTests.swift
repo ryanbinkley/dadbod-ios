@@ -361,4 +361,17 @@ final class HealthSpanTests: XCTestCase {
         XCTAssertNil(HealthSpan.of(startedAt: "2026-12-30T18:00:00Z", finishedAt: "2026-12-30T18:00:30Z"), "under a minute")
         XCTAssertNil(HealthSpan.of(startedAt: "not a time", finishedAt: "2026-12-30T19:00:00Z"))
     }
+
+    func testSameWorkoutFromAnotherSource() throws {
+        func span(_ a: String, _ b: String) throws -> (start: Date, end: Date) {
+            try XCTUnwrap(HealthSpan.of(startedAt: "2026-12-30T\(a):00Z", finishedAt: "2026-12-30T\(b):00Z"))
+        }
+        let dadbod = try span("18:16", "19:03")
+        let watch = try span("18:20", "19:00"), oura = try span("18:10", "19:05")
+        let runAfter = try span("19:10", "19:40"), mostlyAfter = try span("18:50", "19:30")
+        XCTAssertTrue(HealthSpan.isSameWorkout(dadbod, watch), "a Watch workout inside it")
+        XCTAssertTrue(HealthSpan.isSameWorkout(dadbod, oura), "Oura's, a bit wider")
+        XCTAssertFalse(HealthSpan.isSameWorkout(dadbod, runAfter), "a run after")
+        XCTAssertFalse(HealthSpan.isSameWorkout(dadbod, mostlyAfter), "mostly after: something else")
+    }
 }

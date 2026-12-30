@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct DadBodApp: App {
     @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() { Theme.applyBarAppearance() }
 
@@ -13,6 +14,10 @@ struct DadBodApp: App {
                 .environment(model)
                 .preferredColorScheme(.dark)
                 .task { await model.start() }
+                .onChange(of: scenePhase) { (_: ScenePhase, phase: ScenePhase) in
+                    // A Watch or Oura may have saved a workout DadBod also saved: keep just theirs.
+                    if phase == .active { Task.detached { await AppleHealth.shared.tidy() } }
+                }
         }
     }
 }
