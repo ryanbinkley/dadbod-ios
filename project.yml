@@ -32,6 +32,9 @@ targets:
       path: DadBod/DadBod.entitlements
       properties:
         com.apple.developer.applesignin: [Default]
+        # Saves logged workouts to Apple Health (People › Save workouts to Apple Health).
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
     info:
       path: DadBod/Info.plist
       properties:
@@ -45,6 +48,8 @@ targets:
         UIDesignRequiresCompatibility: true
         ITSAppUsesNonExemptEncryption: false
         UIUserInterfaceStyle: Dark
+        NSHealthUpdateUsageDescription: DadBod saves the workouts you log to Apple Health, as strength training with when they started and ended.
+        NSHealthShareUsageDescription: DadBod doesn't read anything from Apple Health. It only saves the workouts you log.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DADBOD_BUNDLE_ID)

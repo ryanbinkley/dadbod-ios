@@ -11,6 +11,9 @@ struct PeopleView: View {
     @State private var confirmDelete = false
     @State private var error: String?
     @AppStorage(AIReading.key) private var aiReading = ""
+    @AppStorage(AppleHealth.autoSaveKey) private var healthAutoSave = false
+    /// Turning on Apple Health didn't get Health's OK.
+    @State private var healthRefused = false
 
     var body: some View {
         NavigationStack {
@@ -41,6 +44,25 @@ struct PeopleView: View {
 
                     Section {
                         Button { enteringCode = true } label: { Label("I have a code", systemImage: "number") }
+                    }
+
+                    if AppleHealth.shared.isAvailable {
+                        Section {
+                            Toggle("Save workouts to Apple Health", isOn: Binding(get: { healthAutoSave }, set: { (on: Bool) in
+                                guard on else { healthAutoSave = false; return }
+                                Task {
+                                    let allowed = await AppleHealth.shared.requestAccess()
+                                    healthAutoSave = allowed
+                                    healthRefused = !allowed
+                                }
+                            }))
+                            .tint(Theme.gold)
+                            .accessibilityIdentifier("Save workouts to Apple Health")
+                        } header: { Text("Apple Health") } footer: {
+                            Text(healthRefused
+                                 ? "Apple Health didn't allow it. In the Health app, tap your picture, then Apps › DadBod, and turn on Workouts."
+                                 : "Each workout you log is saved to Apple Health as strength training, with when it started and ended. For one already logged, use ⋯ › Save to Apple Health on it. DadBod doesn't read anything from Health.")
+                        }
                     }
 
                     Section {

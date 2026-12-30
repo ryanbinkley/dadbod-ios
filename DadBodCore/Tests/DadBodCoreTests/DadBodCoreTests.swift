@@ -346,3 +346,19 @@ final class WorkoutSharingTests: XCTestCase {
         XCTAssertEqual(w.sharedWith, ["u-sam"])
     }
 }
+
+/// Apple Health gets a workout's start and end, from Start workout to Log it.
+final class HealthSpanTests: XCTestCase {
+    func testStartAndEnd() throws {
+        let span = try XCTUnwrap(HealthSpan.of(startedAt: "2026-12-30T18:16:27.483Z", finishedAt: "2026-12-30T19:03:15.438Z"))
+        XCTAssertEqual(span.end.timeIntervalSince(span.start), 2807.955, accuracy: 0.01)
+        XCTAssertNotNil(HealthSpan.of(startedAt: "2026-12-30T18:00:00Z", finishedAt: "2026-12-30T19:00:00Z"), "no fraction of a second")
+    }
+
+    func testNotSentWithoutItsOwnTimes() {
+        XCTAssertNil(HealthSpan.of(startedAt: "2026-12-30T18:00:00Z", finishedAt: nil), "not logged yet")
+        XCTAssertNil(HealthSpan.of(startedAt: "2026-12-22T15:22:31Z", finishedAt: "2026-12-28T13:55:23Z"), "left open for days")
+        XCTAssertNil(HealthSpan.of(startedAt: "2026-12-30T18:00:00Z", finishedAt: "2026-12-30T18:00:30Z"), "under a minute")
+        XCTAssertNil(HealthSpan.of(startedAt: "not a time", finishedAt: "2026-12-30T19:00:00Z"))
+    }
+}

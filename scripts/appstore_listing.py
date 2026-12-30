@@ -31,6 +31,9 @@ Last time's weights and reps are filled in for you: change a number when today w
 WATCH THE NUMBERS GO UP
 See your best lifts, estimated one-rep max and full history for every exercise. A new personal best gets a trophy.
 
+WORKS WITH APPLE HEALTH
+Turn it on and each workout you log is saved to Apple Health as strength training. DadBod only writes your workouts; it doesn't read your health data.
+
 TRAIN TOGETHER
 Trainers can write workouts for their clients, run one session for several people and log everyone's sets. Link up with a simple invite code.
 
@@ -47,6 +50,8 @@ After signing in, tap "Start an empty workout", type an exercise such as "bench 
 "Write a workout" reads a typed workout. The first time, the app asks whether workouts may be sent to Anthropic's Claude to read them (only the workout lines, not the person's name or account). The choice can be changed in People › Read workouts with AI.
 
 Trainer features: People › Invite a client makes a code that another account enters under People › I have a code.
+
+Apple Health: People › Save workouts to Apple Health asks for permission to save workouts. Each workout logged after that is saved to Health as strength training with its start and end times; a workout already logged can be saved with ⋯ › Save to Apple Health on it. The app only writes workouts and reads nothing from Health.
 
 Accounts can be deleted in People › Delete my account."""
 CATEGORY = "HEALTH_AND_FITNESS"

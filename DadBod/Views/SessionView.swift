@@ -25,6 +25,8 @@ struct SessionView: View {
     @State private var cleared: Set<String> = []
     /// The "Add an exercise" box has the keyboard: room is made under it for its suggestions.
     @State private var addFocused = false
+    /// What happened after "Save to Apple Health".
+    @State private var healthMessage: String?
 
     private enum Jump: Equatable { case row(SetField), past(Int) }
 
@@ -112,6 +114,9 @@ struct SessionView: View {
         .confirmationDialog("Delete this workout and everyone's sets in it?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await delete() } }
         }
+        .alert(healthMessage ?? "", isPresented: Binding(get: { healthMessage != nil }, set: { if !$0 { healthMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     /// A finished workout: what was done, and a way to do it again.
@@ -168,6 +173,10 @@ struct SessionView: View {
                 Button { editingDate = true } label: { Label("Change date", systemImage: "calendar") }
                 if s.isFinished {
                     Button { Task { await reopen() } } label: { Label("Edit this workout", systemImage: "pencil") }
+                    if AppleHealth.shared.isAvailable, AppleHealth.shared.isMine(s, me: model.me?.user.id),
+                       !AppleHealth.shared.wasSent(s.id) {
+                        Button { Task { await saveToHealth(s) } } label: { Label("Save to Apple Health", systemImage: "heart") }
+                    }
                 }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete workout", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis.circle") }
@@ -339,6 +348,16 @@ struct SessionView: View {
 
     private static func key(_ userId: String, _ position: Int) -> String { "\(userId)|\(position)" }
 
+    /// ⋯ › Save to Apple Health, on a logged workout.
+    private func saveToHealth(_ s: Session) async {
+        do {
+            let outcome = try await AppleHealth.shared.save(s, me: model.me?.user.id)
+            healthMessage = AppleHealth.message(outcome)
+        } catch {
+            healthMessage = "Couldn't save to Apple Health: \(error.localizedDescription)"
+        }
+    }
+
     /// Finish workout: save what's typed, then show the summary to check over before logging.
     private func finish() async {
         field = nil
@@ -375,7 +394,13 @@ struct SessionView: View {
         hideKeyboard()
         await flush()
         do {
-            session = try await model.backend.finish(sessionId: sessionId)
+            let done = try await model.backend.finish(sessionId: sessionId)
+            session = done
+            // People › Save workouts to Apple Health: in the background, so going Home isn't held up.
+            if AppleHealth.shared.autoSave {
+                let me = model.me?.user.id
+                Task { _ = try? await AppleHealth.shared.save(done, me: me) }
+            }
             noteLive()
             summarizing = false
             model.changes += 1

@@ -208,14 +208,15 @@ def bundle_id_resource(token, bundle):
     fail(f"No App ID {bundle} in Certificates, Identifiers & Profiles > Identifiers. Register it (docs/SETUP.md, Apple step 1).")
 
 
-# Capabilities the app needs that this script turns on itself if they're missing.
-NEEDED_CAPABILITIES = ("APPLE_ID_AUTH",)
+# Capabilities the app needs that this script turns on itself if they're missing, with their
+# names in Certificates, Identifiers & Profiles.
+NEEDED_CAPABILITIES = {"APPLE_ID_AUTH": "Sign In with Apple", "HEALTHKIT": "HealthKit"}
 
 
 def ensure_capabilities(token, bundle_resource_id):
     listing = call(token, "GET", f"/bundleIds/{bundle_resource_id}/bundleIdCapabilities")
     have = {item["attributes"].get("capabilityType") for item in listing.get("data", [])}
-    for capability in NEEDED_CAPABILITIES:
+    for capability, label in NEEDED_CAPABILITIES.items():
         if capability in have:
             continue
         try:
@@ -225,7 +226,7 @@ def ensure_capabilities(token, bundle_resource_id):
                 "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_resource_id}}}}})
         except AppleError as e:
             fail(f"Couldn't turn on {capability} for the App ID ({e}). In Certificates, Identifiers & Profiles > "
-                 "Identifiers, open DadBod, tick Sign In with Apple, save, then run the build again.")
+                 f"Identifiers, open DadBod, tick {label}, save, then run the build again.")
         print(f"Turned on {capability} for the App ID.")
 
 

@@ -3,7 +3,7 @@
 
 import type { Env } from "./env";
 
-const UPDATED = "December 17, 2026";
+const UPDATED = "December 30, 2026";
 
 function escape(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -75,6 +75,12 @@ workouts you do together, the sets logged in them, and your progress. Nobody els
   it any time in People › Read workouts with AI. With it off, DadBod reads workouts with simple rules instead.</li>
   <li><strong>Apple</strong> handles Sign in with Apple and delivers the app.</li>
 </ul>
+
+<h2>Apple Health</h2>
+<p>If you turn on <em>Save workouts to Apple Health</em> (in People), DadBod saves each workout you log to
+Apple Health on your iPhone, as strength training with when it started and ended. DadBod doesn't read
+anything from Apple Health, and nothing from Health is sent to DadBod's server or anyone else. You can
+turn it off in the app, or in the Health app.</p>
 
 <h2>Deleting your information</h2>
 <p>In the app, go to People › Delete my account. That removes your account, your sets and the workouts you
