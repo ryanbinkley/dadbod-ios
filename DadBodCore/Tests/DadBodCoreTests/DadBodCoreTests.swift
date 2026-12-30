@@ -204,7 +204,7 @@ final class PlannedSetsTests: XCTestCase {
     }
 }
 
-/// In a workout a set is done once it has a number in it; there's no tick to forget.
+/// At Finish a set counts as done once it has a number in it, ticked or not: there's no tick to forget.
 final class SetEntryTests: XCTestCase {
     func testASetWithANumberIsDone() {
         let planned = Strength.plannedSets(lastTime: [SetEntry(setNo: 1, weight: 135, reps: 10)], prescription: nil, kind: .weight)

@@ -201,15 +201,16 @@ struct SessionView: View {
             onComplete: { scrollToNext(after: position, in: s, proxy: proxy) },
             onDelete: { Task { await deleteItem(position) } },
             focus: $field,
-            card: position
+            card: position,
+            ticks: true
         )
         .id(position)
     }
 
     /// The sets an exercise shows for whoever's being logged.
-    private func shownSets(_ item: SessionItem, for userId: String) -> [SetEntry] {
+    private func shownSets(_ item: SessionItem, for userId: String, ticked: Bool = false) -> [SetEntry] {
         ExerciseCard.shownSets(item: item, personSets: item.sets(for: userId),
-                               planned: !cleared.contains(Self.key(userId, item.position)))
+                               planned: !cleared.contains(Self.key(userId, item.position)), ticked: ticked)
     }
 
     private func nextField(after f: SetField, in s: Session) -> SetField? {
@@ -222,7 +223,10 @@ struct SessionView: View {
     /// The keyboard's Next: on to the next box, scrolled into view; after an exercise's last box,
     /// put the keyboard away and bring up the next exercise.
     private func advance(from f: SetField, in s: Session) {
-        if let next = nextField(after: f, in: s) {
+        let next = nextField(after: f, in: s)
+        // Leaving a set's last box ticks it off: its numbers were used, typed in or as filled in.
+        if next?.set != f.set { tick(f) }
+        if let next {
             field = next
             jump = .row(next)
         } else {
@@ -230,6 +234,15 @@ struct SessionView: View {
             hideKeyboard()
             jump = .past(f.card)
         }
+    }
+
+    /// Tick off a set that has its numbers in it.
+    private func tick(_ f: SetField) {
+        guard let s = session, let item = s.items.first(where: { $0.position == f.card }) else { return }
+        var sets = shownSets(item, for: person, ticked: true)
+        guard sets.indices.contains(f.set), sets[f.set].hasNumber, !sets[f.set].done else { return }
+        sets[f.set].done = true
+        update(position: f.card, sets: sets)
     }
 
     private func header(_ s: Session) -> some View {
@@ -502,24 +515,44 @@ struct ExerciseCard: View {
     /// The number box with the keyboard, shared by the cards on screen, and this card's number in it.
     var focus: FocusState<SetField?>.Binding? = nil
     var card = 0
+    /// In a workout: a green tick on each set to keep track of what's done so far. It ticks itself
+    /// when a number is typed in or Next goes past the set. Finish still logs every set with numbers
+    /// in it, ticked or not; the red button is for a set that wasn't done.
+    var ticks = false
 
     @State private var selected: Int?
     @State private var confirmingDelete = false
 
     private var kind: ExerciseKind { item.logKind }
-    private var sets: [SetEntry] { Self.shownSets(item: item, personSets: personSets, finished: finished, planned: planned) }
+    private var sets: [SetEntry] { Self.shownSets(item: item, personSets: personSets, finished: finished, planned: planned, ticked: ticks) }
 
     /// What's logged so far; before anything is, the sets it opens with (last time's, or what the
-    /// workout said), already counted as done: a set is done once it has its numbers.
-    static func shownSets(item: SessionItem, personSets: PersonSets, finished: Bool = false, planned: Bool = true) -> [SetEntry] {
+    /// workout said). With ticks they start unticked; without, they already count as done.
+    static func shownSets(item: SessionItem, personSets: PersonSets, finished: Bool = false, planned: Bool = true,
+                          ticked: Bool = false) -> [SetEntry] {
         if !personSets.sets.isEmpty || finished || !planned { return personSets.sets }
         let plan = Strength.plannedSets(lastTime: personSets.lastTime?.sets, prescription: item.prescription, kind: item.logKind)
-        return Strength.settled(plan)
+        return ticked ? plan : Strength.settled(plan)
     }
 
-    /// Every change to the sets goes through here: done means it has a number in it.
+    /// Every change to the sets goes through here. With ticks, a set is ticked only if it has a
+    /// number; without, done means it has a number in it.
     private func save(_ next: [SetEntry]) {
-        onChange(Strength.settled(next))
+        guard ticks else { onChange(Strength.settled(next)); return }
+        onChange(next.map { (set: SetEntry) -> SetEntry in
+            var set = set
+            set.done = set.done && set.hasNumber
+            return set
+        })
+    }
+
+    /// The green tick, tapped: done, or not yet.
+    private func toggleTick(_ i: Int) {
+        var next = sets
+        guard next.indices.contains(i), next[i].hasNumber else { return }
+        next[i].done.toggle()
+        selected = i
+        save(next)
     }
 
     var body: some View {
@@ -570,7 +603,8 @@ struct ExerciseCard: View {
                 ForEach(Array(sets.enumerated()), id: \.offset) { i, _ in
                     SetRow(number: i + 1, kind: kind, set: binding(i), selected: selected == i, disabled: finished,
                            name: item.exercise.name, focus: focus, field: SetField(card: card, set: i, box: 0),
-                           onRemove: finished ? nil : { remove(i) })
+                           onRemove: finished ? nil : { remove(i) },
+                           onTick: finished || !ticks ? nil : { toggleTick(i) })
                         .id(SetField(card: card, set: i, box: -1))
                         .onTapGesture { selected = i }
                         .contextMenu {
@@ -590,7 +624,9 @@ struct ExerciseCard: View {
                     HStack {
                         Button {
                             var next = sets
-                            next.append(Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets))
+                            var added = Strength.nextSet(current: sets, lastTime: personSets.lastTime?.sets)
+                            if ticks { added.done = false } // not done yet: ticked once it's done
+                            next.append(added)
                             selected = next.count - 1
                             save(next)
                         } label: {
@@ -598,11 +634,12 @@ struct ExerciseCard: View {
                         }
                         .accessibilityIdentifier("Add set \(item.exercise.name)")
                         Spacer()
-                        // Save the sets as they stand (empty ones dropped) and move on.
+                        // Tick the sets as they stand (empty ones dropped) and move on.
                         Button {
                             if let focus { focus.wrappedValue = nil }
                             hideKeyboard()
-                            let next = sets.filter(\.hasNumber)
+                            var next = sets.filter(\.hasNumber)
+                            if ticks { for j in next.indices { next[j].done = true } }
                             if !next.isEmpty, next != personSets.sets { save(next) }
                             onComplete()
                         } label: {
@@ -678,6 +715,7 @@ struct ExerciseCard: View {
                         guard next.indices.contains(i) else { return }
                         let old = next[i]
                         next[i].weight = w
+                        if ticks { next[i].done = true }
                         save(Strength.carryDown(next, from: i, old: old))
                     } label: {
                         Text(Strength.pounds(w))
@@ -707,6 +745,7 @@ struct ExerciseCard: View {
                 let old = next[i]
                 guard old.weight != new.weight || old.reps != new.reps || old.seconds != new.seconds else { return }
                 next[i] = new
+                if ticks { next[i].done = true } // typing a number in ticks it off
                 // Filling in the first set fills in the rest (where they had the same number).
                 save(Strength.carryDown(next, from: i, old: old))
             })
@@ -723,8 +762,8 @@ struct ExerciseCard: View {
     }
 }
 
-/// One set: weight and reps, reps, or seconds. It's done once it has its numbers; a set that
-/// wasn't done is removed with the button at the end.
+/// One set: weight and reps, reps, or seconds. At the end, the red button removes a set that
+/// wasn't done, and (in a workout) the green tick shows it's done.
 struct SetRow: View {
     let number: Int
     let kind: ExerciseKind
@@ -736,6 +775,7 @@ struct SetRow: View {
     /// This set's first box; the reps box after a weight is the next one.
     var field = SetField(card: 0, set: 0, box: 0)
     var onRemove: (() -> Void)? = nil
+    var onTick: (() -> Void)? = nil
 
     private var weight: Binding<Double?> { Binding(get: { set.weight }, set: { set.weight = $0 }) }
     private var reps: Binding<Double?> { Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }) }
@@ -744,7 +784,7 @@ struct SetRow: View {
     private func box(_ n: Int) -> SetField { SetField(card: field.card, set: field.set, box: n) }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text("\(number)")
                 .font(.subheadline.weight(.bold).monospacedDigit())
                 .frame(width: 24, height: 24)
@@ -761,19 +801,35 @@ struct SetRow: View {
             case .checkoff:
                 EmptyView()
             }
-            Spacer(minLength: 0)
-            if let onRemove {
-                Button(action: onRemove) {
-                    Image(systemName: "minus.circle")
-                        .font(.title3)
-                        .foregroundStyle(Color.red.opacity(0.8))
-                        .frame(width: 36, height: 32)
-                        .contentShape(Rectangle())
+            // Red remove, then the green tick, at the end of the row (fits a 4.7-inch iPhone).
+            HStack(spacing: 0) {
+                if let onRemove {
+                    Button(action: onRemove) {
+                        Image(systemName: "minus.circle")
+                            .font(.title3)
+                            .foregroundStyle(Color.red.opacity(0.8))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove set \(number)")
+                    .accessibilityIdentifier("Remove set \(number) \(name)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove set \(number)")
-                .accessibilityIdentifier("Remove set \(number) \(name)")
+                if let onTick {
+                    Button(action: onTick) {
+                        Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .foregroundStyle(set.done ? Color.green : Color.secondary)
+                            .frame(width: 34, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!set.hasNumber)
+                    .accessibilityLabel(set.done ? "Set \(number) done" : "Set \(number) not done")
+                    .accessibilityIdentifier("Tick set \(number) \(name)")
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .disabled(disabled)
     }

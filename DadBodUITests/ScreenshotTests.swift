@@ -71,6 +71,9 @@ final class ScreenshotTests: XCTestCase {
         addSquat.tap()
         addSquat.tap()
         XCTAssertTrue(app.buttons["Remove set 1 Smith Squat"].firstMatch.exists, "Each set has a remove button")
+        let tick = app.buttons["Tick set 1 Smith Squat"].firstMatch
+        XCTAssertTrue(tick.exists, "Each set has a green tick")
+        if tick.isHittable { tick.tap() }
         sleep(1)
         snap("05-logging")
 
