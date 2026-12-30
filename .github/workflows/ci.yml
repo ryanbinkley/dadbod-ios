@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     container: swift:6.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Start a local server for the client test
         run: |
           apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
@@ -63,7 +63,7 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Decide whether to ship to TestFlight
         id: ship
         run: |
