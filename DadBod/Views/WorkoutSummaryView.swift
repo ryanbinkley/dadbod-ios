@@ -63,7 +63,7 @@ struct WorkoutSummaryView: View {
                     ScoreboardHeader(title: "Results")
                 } footer: {
                     if !skipped.isEmpty {
-                        Text("Not done, left off: \(skipped.map(\.exercise.name).joined(separator: ", ")). Tap Back to workout to log them.")
+                        Text("Nothing logged for \(skipped.map(\.exercise.name).joined(separator: ", ")), so Log it leaves them off. To log them after all, tap Back to workout.")
                     } else {
                         Text("Tap an exercise to fix its sets. Swipe left to delete it.")
                     }

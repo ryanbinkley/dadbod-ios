@@ -74,6 +74,13 @@ final class ScreenshotTests: XCTestCase {
         let tick = app.buttons["Tick set 1 Smith Squat"].firstMatch
         XCTAssertTrue(tick.exists, "Each set has a green tick")
         if tick.isHittable { tick.tap() }
+        // A weight key brings up the reps keys under it.
+        let weightKey = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Weight ' AND identifier ENDSWITH 'Smith Squat'")).firstMatch
+        if weightKey.exists && weightKey.isHittable {
+            weightKey.tap()
+            let repsKey = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Reps ' AND identifier ENDSWITH 'Smith Squat'")).firstMatch
+            XCTAssertTrue(repsKey.waitForExistence(timeout: 3), "Picking a weight shows the reps keys")
+        }
         sleep(1)
         snap("05-logging")
 

@@ -545,8 +545,18 @@ struct ExerciseCard: View {
 
     @State private var selected: Int?
     @State private var confirmingDelete = false
+    /// The set showing the reps quick keys: after one of its weight keys, or while its reps box has the keyboard.
+    @State private var repsFor: Int?
 
     private var kind: ExerciseKind { item.logKind }
+    /// Which of a set's boxes is its reps (weight first, then reps); none for timed.
+    private var repsBox: Int? { kind == .weight ? 1 : (kind == .bodyweight ? 0 : nil) }
+    /// The set the quick keys are for: the one being filled in, else the last.
+    private var keysFor: Int? {
+        guard !finished, !sets.isEmpty else { return nil }
+        if let selected, sets.indices.contains(selected) { return selected }
+        return sets.count - 1
+    }
     private var sets: [SetEntry] { Self.shownSets(item: item, personSets: personSets, finished: finished, planned: planned, ticked: ticks) }
 
     /// What's logged so far; before anything is, the sets it opens with (last time's, or what the
@@ -629,19 +639,25 @@ struct ExerciseCard: View {
                            onRemove: finished ? nil : { remove(i) },
                            onTick: finished || !ticks ? nil : { toggleTick(i) })
                         .id(SetField(card: card, set: i, box: -1))
-                        .onTapGesture { selected = i }
+                        .onTapGesture {
+                            selected = i
+                            if repsFor != i { repsFor = nil }
+                        }
                         .contextMenu {
                             if !finished {
                                 Button(role: .destructive) { remove(i) } label: { Label("Remove set", systemImage: "trash") }
                             }
                         }
+                    // The quick keys sit right under the set they're for: weights, then reps once a
+                    // weight's picked or the reps box is tapped.
+                    if i == keysFor {
+                        if kind == .weight { quickWeights(for: i) }
+                        if repsFor == i, repsBox != nil { quickReps(for: i) }
+                    }
                 }
                 if sets.isEmpty, !finished {
                     Text("No sets today. Add one, or delete the exercise.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                if kind == .weight, !finished, let i = selected ?? (sets.isEmpty ? nil : sets.count - 1) {
-                    quickWeights(for: i)
                 }
                 if !finished {
                     HStack {
@@ -683,7 +699,9 @@ struct ExerciseCard: View {
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
         // The quick weights follow the set being typed into.
         .onChange(of: focus?.wrappedValue) { (_: SetField?, f: SetField?) in
-            if let f, f.card == card { selected = f.set }
+            guard let f, f.card == card else { return }
+            selected = f.set
+            if f.box == repsBox { repsFor = f.set } else if repsFor != f.set { repsFor = nil }
         }
     }
 
@@ -740,6 +758,8 @@ struct ExerciseCard: View {
                         next[i].weight = w
                         if ticks { next[i].done = true }
                         save(Strength.carryDown(next, from: i, old: old))
+                        selected = i
+                        repsFor = i // the reps keys come up next
                     } label: {
                         Text(Strength.pounds(w))
                             .font(.subheadline.weight(sets.indices.contains(i) && sets[i].weight == w ? .bold : .regular))
@@ -753,6 +773,37 @@ struct ExerciseCard: View {
                             }
                     }
                     .tint(.primary)
+                    .accessibilityIdentifier("Weight \(Strength.pounds(w)) \(item.exercise.name)")
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func quickReps(for i: Int) -> some View {
+        let lt = personSets.lastTime?.sets ?? []
+        let lastTimeReps = lt.isEmpty ? nil : lt[min(i, lt.count - 1)].reps
+        let current = sets.indices.contains(i) ? sets[i].reps : nil
+        let picks = Strength.quickReps(current: current, lastTime: lastTimeReps)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Text("Reps").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(picks, id: \.self) { (r: Int) in
+                    Button {
+                        var next = sets
+                        guard next.indices.contains(i) else { return }
+                        let old = next[i]
+                        next[i].reps = r
+                        if ticks { next[i].done = true }
+                        save(Strength.carryDown(next, from: i, old: old))
+                    } label: {
+                        Text("\(r)")
+                            .font(.subheadline.weight(current == r ? .bold : .regular))
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(current == r ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18), in: Capsule())
+                    }
+                    .tint(.primary)
+                    .accessibilityIdentifier("Reps \(r) \(item.exercise.name)")
                 }
             }
             .padding(.vertical, 4)
@@ -781,6 +832,7 @@ struct ExerciseCard: View {
         if let focus { focus.wrappedValue = nil }
         next.remove(at: i)
         selected = nil
+        repsFor = nil
         save(next)
     }
 }
@@ -824,32 +876,33 @@ struct SetRow: View {
             case .checkoff:
                 EmptyView()
             }
-            // Red remove, then the green tick, at the end of the row (fits a 4.7-inch iPhone).
+            // The green tick sits right by the numbers; the red remove keeps to the far end, apart
+            // from it, so it isn't hit by mistake. (Both fit on a 4.7-inch iPhone.)
+            if let onTick {
+                Button(action: onTick) {
+                    Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(set.done ? Color.green : Color.secondary)
+                        .frame(width: 30, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!set.hasNumber)
+                .accessibilityLabel(set.done ? "Set \(number) done" : "Set \(number) not done")
+                .accessibilityIdentifier("Tick set \(number) \(name)")
+            }
             HStack(spacing: 0) {
                 if let onRemove {
                     Button(action: onRemove) {
                         Image(systemName: "minus.circle")
                             .font(.title3)
                             .foregroundStyle(Color.red.opacity(0.8))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 30, height: 32)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Remove set \(number)")
                     .accessibilityIdentifier("Remove set \(number) \(name)")
-                }
-                if let onTick {
-                    Button(action: onTick) {
-                        Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
-                            .font(.title2)
-                            .foregroundStyle(set.done ? Color.green : Color.secondary)
-                            .frame(width: 34, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!set.hasNumber)
-                    .accessibilityLabel(set.done ? "Set \(number) done" : "Set \(number) not done")
-                    .accessibilityIdentifier("Tick set \(number) \(name)")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -903,7 +956,11 @@ struct NumberField: View {
             }
         }
         .onChange(of: value) { _, new in
-            if focused && text.isEmpty { return }
+            if focused && text.isEmpty {
+                // Set from outside (a quick key) while the box was cleared to type: keep it, and show it.
+                if new != before { before = new; text = format(new) }
+                return
+            }
             if !focused || Double(text) != new { text = format(new) }
         }
     }

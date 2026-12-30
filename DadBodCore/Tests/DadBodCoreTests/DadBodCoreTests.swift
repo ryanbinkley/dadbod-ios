@@ -17,6 +17,14 @@ final class StrengthTests: XCTestCase {
         XCTAssertEqual(Strength.quickWeights(current: 5, lastTime: nil, max: nil), [5, 10, 15])
     }
 
+    func testQuickReps() {
+        XCTAssertEqual(Strength.quickReps(current: 10, lastTime: nil), [8, 9, 10, 11, 12])
+        XCTAssertEqual(Strength.quickReps(current: nil, lastTime: 8), [6, 7, 8, 9, 10])
+        XCTAssertEqual(Strength.quickReps(current: nil, lastTime: nil), [8, 9, 10, 11, 12])
+        XCTAssertEqual(Strength.quickReps(current: 2, lastTime: nil), [1, 2, 3, 4, 5])
+        XCTAssertEqual(Strength.quickReps(current: 12, lastTime: 6), [6, 10, 11, 12, 13, 14])
+    }
+
     func testNextSet() {
         let last = [SetEntry(setNo: 1, weight: 135, reps: 10), SetEntry(setNo: 2, weight: 155, reps: 8)]
         XCTAssertEqual(Strength.nextSet(current: [], lastTime: last).weight, 135)

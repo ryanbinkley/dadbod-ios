@@ -30,6 +30,16 @@ public enum Strength {
         return picks.filter { $0 > 0 }.sorted()
     }
 
+    /// Reps to offer as one-tap choices for a set, fewest first: a couple either side of the reps
+    /// it has (else last time's, else 10), and last time's.
+    public static func quickReps(current: Int?, lastTime: Int?) -> [Int] {
+        let anchor = current ?? lastTime ?? 10
+        let low = Swift.max(1, anchor - 2)
+        var picks = Set(low...(low + 4))
+        if let lastTime, lastTime > 0 { picks.insert(lastTime) }
+        return picks.sorted()
+    }
+
     /// A set counts as done once it has a number in it, typed in or filled in from last time;
     /// a set left empty isn't (and is dropped when the workout is logged). Not for warm-ups
     /// that are just ticked off: those have no numbers.
