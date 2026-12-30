@@ -931,6 +931,7 @@ struct SetRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .layoutPriority(-1) // only the room the number boxes don't need, so "lb" isn't squeezed
         }
         .disabled(disabled)
     }
@@ -968,6 +969,8 @@ struct NumberField: View {
                     if parsed != value { value = new.isEmpty ? nil : parsed ?? value }
                 }
             Text(unit).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
         }
         .onAppear { text = format(value) }
         .onChange(of: focused) { _, isFocused in
