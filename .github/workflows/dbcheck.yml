@@ -2,7 +2,8 @@ name: Who's linked (read-only)
 
 # Run by hand (Actions > Who's linked > Run workflow). Reads the live database and prints, with no
 # names or emails (this log is public): which imported accounts are still waiting to be claimed
-# with their code, and how many trainer/client links join real accounts or placeholders.
+# with their code, how many trainer/client links join real accounts or placeholders, and counts
+# and times for the latest few workouts (no titles or exercise names).
 # Changes nothing.
 on:
   workflow_dispatch:
@@ -40,6 +41,19 @@ jobs:
                    CASE WHEN c.apple_sub IS NULL THEN 'placeholder ' || c.id ELSE 'real account' END AS client,
                    (SELECT COUNT(*) FROM sets s WHERE s.user_id = c.id) AS client_sets
             FROM coaching k JOIN users t ON t.id = k.trainer_id JOIN users c ON c.id = k.client_id" | jq -c '.[0].results[]' | sed 's/^/LINK: /'
+      - name: Recent workouts (counts and times only)
+        run: |
+          npx wrangler d1 execute dadbod --remote --json --command "
+            SELECT s.date, s.created_at AS started, s.finished_at AS finished, s.workout_id IS NOT NULL AS saved_as_workout,
+                   (SELECT COUNT(*) FROM session_people sp WHERE sp.session_id = s.id) AS people,
+                   (SELECT GROUP_CONCAT(i.position) FROM session_items i WHERE i.session_id = s.id) AS positions,
+                   (SELECT COUNT(*) FROM session_items i WHERE i.session_id = s.id AND NOT EXISTS
+                      (SELECT 1 FROM sets x WHERE x.session_id = s.id AND x.position = i.position)) AS exercises_no_sets,
+                   (SELECT COUNT(*) FROM sets x WHERE x.session_id = s.id AND x.done = 1) AS sets_done,
+                   (SELECT COUNT(*) FROM sets x WHERE x.session_id = s.id AND x.done = 0) AS sets_open,
+                   (SELECT COUNT(*) FROM sets x WHERE x.session_id = s.id AND x.weight IS NULL AND x.reps IS NULL AND x.seconds IS NULL) AS sets_empty,
+                   (SELECT MAX(updated_at) FROM sets x WHERE x.session_id = s.id) AS last_set_saved
+            FROM sessions s ORDER BY s.created_at DESC LIMIT 4" | jq -c '.[0].results[]' | sed 's/^/WORKOUT: /'
       - name: Accounts
         run: |
           npx wrangler d1 execute dadbod --remote --json --command "
