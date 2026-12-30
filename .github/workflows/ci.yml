@@ -130,7 +130,7 @@ jobs:
           grep -q "BUILD SUCCEEDED" build/newest.log
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: screenshots
@@ -157,7 +157,7 @@ jobs:
           git push -q origin HEAD:ci-screenshots
       - name: Upload build log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
           path: build/xcodebuild.log
