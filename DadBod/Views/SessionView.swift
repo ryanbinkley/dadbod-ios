@@ -570,7 +570,8 @@ struct ExerciseCard: View {
 
     @State private var selected: Int?
     @State private var confirmingDelete = false
-    /// The set showing the reps quick keys: after one of its weight keys, or while its reps box has the keyboard.
+    /// The set whose reps keys show in place of the weight keys: after one of its weight keys, or
+    /// while its reps box has the cursor.
     @State private var repsFor: Int?
 
     private var kind: ExerciseKind { item.logKind }
@@ -673,11 +674,14 @@ struct ExerciseCard: View {
                                 Button(role: .destructive) { remove(i) } label: { Label("Remove set", systemImage: "trash") }
                             }
                         }
-                    // The quick keys sit right under the set they're for: weights, then reps once a
-                    // weight's picked or the reps box is tapped.
-                    if i == keysFor {
-                        if kind == .weight { quickWeights(for: i) }
-                        if repsFor == i, repsBox != nil { quickReps(for: i) }
+                }
+                // One row of quick keys, under all the sets, for the set being filled in: weights while
+                // its weight box has the cursor, reps once the cursor's in reps (or a weight's picked).
+                if let i = keysFor {
+                    if repsFor == i, repsBox != nil {
+                        quickReps(for: i)
+                    } else if kind == .weight {
+                        quickWeights(for: i)
                     }
                 }
                 if sets.isEmpty, !finished {
@@ -726,7 +730,7 @@ struct ExerciseCard: View {
         .onChange(of: focus?.wrappedValue) { (_: SetField?, f: SetField?) in
             guard let f, f.card == card else { return }
             selected = f.set
-            if f.box == repsBox { repsFor = f.set } else if repsFor != f.set { repsFor = nil }
+            repsFor = f.box == repsBox ? f.set : nil // the keys follow the cursor
         }
     }
 
@@ -775,6 +779,7 @@ struct ExerciseCard: View {
         let picks = Strength.quickWeights(current: sets.indices.contains(i) ? sets[i].weight : nil, lastTime: lastTimeWeight, max: personSets.maxWeight)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                Text("Set \(i + 1) lb").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(picks, id: \.self) { w in
                     Button {
                         var next = sets
@@ -784,7 +789,12 @@ struct ExerciseCard: View {
                         if ticks { next[i].done = true }
                         save(Strength.carryDown(next, from: i, old: old))
                         selected = i
-                        repsFor = i // the reps keys come up next
+                        repsFor = i // the reps keys take their place
+                        // With the keyboard up, the cursor goes on to the reps box too.
+                        if let focus, let f = focus.wrappedValue, f.card == card, f.set == i,
+                           let r = repsBox, f.box != r {
+                            focus.wrappedValue = SetField(card: card, set: i, box: r)
+                        }
                     } label: {
                         Text(Strength.pounds(w))
                             .font(.subheadline.weight(sets.indices.contains(i) && sets[i].weight == w ? .bold : .regular))
@@ -801,7 +811,8 @@ struct ExerciseCard: View {
                     .accessibilityIdentifier("Weight \(Strength.pounds(w)) \(item.exercise.name)")
                 }
             }
-            .padding(.vertical, 4)
+            // Room for the MAX tag over the corner of a key.
+            .padding(.top, 8).padding(.bottom, 4).padding(.trailing, 6)
         }
     }
 
@@ -812,7 +823,7 @@ struct ExerciseCard: View {
         let picks = Strength.quickReps(current: current, lastTime: lastTimeReps)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Text("Reps").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Set \(i + 1) reps").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(picks, id: \.self) { (r: Int) in
                     Button {
                         var next = sets
